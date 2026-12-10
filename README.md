@@ -67,20 +67,10 @@ Prerequisites:
 
 - Node.js 20.9+ and pnpm 9+
 - Docker (local PostgreSQL + PostGIS)
-- AWS CLI v2 and AWS CDK v2 (only needed to deploy)
+- AWS CLI v2 and AWS CDK v2
 - An AWS account with permissions to create the stacks in `aws/`
 
-Install and run locally:
-
-```bash
-pnpm install
-docker compose up -d db          # PostgreSQL 16 + PostGIS on :5432
-pnpm db:migrate                  # apply migrations
-pnpm db:seed                     # optional sample data, creates a test admin
-pnpm dev                         # frontend on :3000, local API on :3001
-```
-
-Local AWS emulation (S3, Rekognition) is optional and documented in [docs/TESTING.md](docs/TESTING.md). Auth runs locally without emulation: the API signs tokens with `AUTH_JWT_SECRET` from `.env`.
+The repository is specification-only for now: `aws/`, `backend/`, `database/`, `frontend/`, and `scripts/` hold placeholders, so the commands below describe the intended layout rather than a working setup (see [Status](#status)).
 
 ## Configuration
 
