@@ -1,0 +1,139 @@
+# Deployment and Operations
+
+How the portal is built, deployed, and operated. Infrastructure is defined in `aws/` with AWS CDK v2.
+
+## Environments
+
+| Environment | Account | Trigger | Approval |
+| --- | --- | --- | --- |
+| `dev` | dev account *(assumption: separate)* | Push to `main` | none |
+| `staging` | staging account *(assumption: separate)* | Tag `rc-*` | none |
+| `prod` | prod account *(assumption: separate)* | Tag `v*` | manual, 1 reviewer |
+
+Region: `ap-southeast-1` *(assumption)*. Environment name is a CDK context value: `--context env=prod`.
+
+## One-time setup
+
+1. CDK bootstrap in each account/region:
+   ```bash
+   npx cdk bootstrap aws://$ACCOUNT/ap-southeast-1
+   ```
+2. Create the GitHub OIDC provider and a deploy role trusted by this repository:
+   - `sts:AssumeRoleWithWebIdentity` scoped to `repo:ORG/REPO:ref:refs/heads/main` and tags.
+   - Permissions: CloudFormation, S3 (CDK staging), Lambda, API Gateway, RDS, Secrets Manager, SES, IAM `PassRole` limited to CDK execution roles, CloudFront, Route 53.
+3. Store the role ARN as the `AWS_DEPLOY_ROLE_ARN` repository variable per environment.
+4. Request an ACM certificate in `us-east-1` for CloudFront (CloudFront requires that region) and validate it.
+5. **Signing key**: `AuthStack` generates the 256-bit JWT signing secret in Secrets Manager. For rotation, a new version is written with a new `kid`, both keys are trusted during the overlap, then the old version is removed after `ACCESS_TOKEN_TTL_SECONDS + 60`.
+6. **SES (optional)**: verify the sending domain, move the account out of the sandbox, and set `MAIL_FROM`. Without SES, reset and verification emails are disabled; the API still returns `202` and logs a warning.
+
+No AWS access keys are stored in GitHub.
+
+## Pipeline
+
+```mermaid
+flowchart LR
+  P[Push / tag] --> V[Verify: lint, typecheck, unit, integration, build, e2e]
+  V --> S[cdk synth]
+  S --> D[Deploy stacks: dev]
+  D --> M[Invoke MigrateLambda]
+  M --> F[Sync frontend to S3 + invalidate CloudFront]
+  F --> SM[Smoke tests]
+  SM -->|tag v*| A[Manual approval]
+  A --> PD[Deploy prod: same sequence]
+```
+
+Order matters: infrastructure → migrations → code that depends on the schema → frontend.
+
+### Steps
+
+1. **Verify** — see [TESTING.md](TESTING.md). A failure stops the pipeline.
+2. **Synth** — `pnpm cdk synth --context env=$ENV`, artifact uploaded.
+3. **Deploy stacks** — `pnpm cdk deploy --all --context env=$ENV --require-approval never --outputs-file outputs.json`.
+4. **Migrate** — invoke the `MigrateLambda` and wait for success:
+   ```bash
+   aws lambda invoke --function-name "$MIGRATE_FN" --payload '{"direction":"up"}' /tmp/out.json
+   ```
+   The function acquires an advisory lock, so concurrent deploys are safe. A failed migration aborts the pipeline before the API code that needs the new schema is promoted.
+5. **Frontend** — build with `NEXT_PUBLIC_*` values read from stack exports, `aws s3 sync frontend/out s3://$WEB_BUCKET --delete`, then invalidate `/*`.
+6. **Smoke** — `GET /health` returns 200; the smoke account can log in and `GET /me` succeeds; one published listing is returned by search; the site's `index.html` responds 200 with the expected build hash.
+7. **Prod** — repeat 2–6 behind a manual approval with the same commit.
+
+Rollback: redeploy the previous tag. CDK rolls back stack updates on failure. Database changes are forward-only, so a rollback never drops columns; deploy the previous Lambda code that still works with the expanded schema.
+
+## Stack deployment notes
+
+- `NetworkStack`, `DataStack`, `AuthStack`, `StorageStack` change rarely; they are deployed first and are safe to update independently.
+- `AuthStack` creates the signing secret and optional SES identity. Updating the secret is a key rotation — see the one-time setup step.
+- `ApiStack` deploys Lambda code via `NodejsFunction` with esbuild bundling. Keep the bundle deterministic (no timestamps in output).
+- Lambda aliases: publish a version and point an alias (`live`) at it. Shift traffic gradually after smoke passes (CodeDeploy can automate this later).
+- `WebStack` owns CloudFront. Certificate and DNS changes are the slowest operations; expect a distribution update to take several minutes.
+
+## Configuration and secrets
+
+| Value | Source |
+| --- | --- |
+| Database endpoint | RDS Proxy output → Lambda env |
+| DB credentials | IAM auth (signed token); no static secret |
+| Media/web bucket names | `StorageStack` outputs |
+| JWT signing secret | `AuthStack` → Secrets Manager; the ARN is passed as `AUTH_JWT_SECRET_ARN` |
+| JWT issuer/audience | Non-secret CDK context → Lambda env |
+| SES sender / identity | `AuthStack` → Lambda env |
+| Rekognition thresholds | SSM Parameter Store, read at deploy and injected as env |
+| Domain/cert | CDK context (`domainName`, `certificateArn`) |
+
+Never put secrets in CDK context or `cdk.json`. Use SSM SecureString for anything that must be a secret.
+
+## Frontend deployment
+
+- Build once per commit; the same artifact is promoted from staging to prod (no rebuild), with prod env values injected via a generated `config` endpoint or build-time flags per environment.
+- `aws s3 sync` with `--cache-control` split: hashed assets `public,max-age=31536000,immutable`; HTML `no-cache`.
+- Invalidate `/*` after sync (or use versioned HTML paths to avoid invalidation cost).
+
+## Observability
+
+| Signal | Where | Alert |
+| --- | --- | --- |
+| API error rate | API Gateway + Lambda errors | sustained 5xx → page |
+| API latency | API Gateway | above the agreed target → warn |
+| Login failures | Custom metric `AuthLoginFailure` | spike → warn (credential stuffing) |
+| Refresh-token reuse | Custom metric `AuthTokenRefreshReuse` | any → warn (possible token theft) |
+| Lambda throttles | CloudWatch | sustained throttle → warn |
+| Ingester failures / DLQ depth | CloudWatch + SQS | any DLQ message → page |
+| RDS CPU, connections, storage | CloudWatch | resource pressure → warn |
+| Rekognition / SES errors | CloudWatch | repeated errors → warn |
+| CloudFront errors / cache hit ratio | CloudWatch | elevated errors or low hit ratio → warn |
+| Budget | AWS Budgets | configured thresholds → warn |
+
+Dashboard: one CloudWatch dashboard per environment, defined in `ObservabilityStack`.
+
+Logs: JSON, 30-day retention in dev, 90 days in prod (export to S3 if longer is needed). Query by `requestId`. Never log tokens, password hashes, or emails in plain text.
+
+## Runbook
+
+| Symptom | First checks | Action |
+| --- | --- | --- |
+| Site 503 | CloudFront origin errors, S3 bucket policy | Verify OAC and bucket policy; re-sync frontend |
+| API 502/504 | Lambda timeouts, RDS Proxy connections | Check RDS CPU/connections; increase Lambda timeout or proxy pool |
+| Login failures spike | `AuthLoginFailure` metric, WAF logs, lockout counts | Check credential stuffing; tighten rate limits/WAF; unlock affected accounts |
+| Users suddenly logged out | `token_version` bump, signing-key rotation | Confirm the last auth deploy; announce the rotation |
+| Refresh-token reuse alert | `AuthTokenRefreshReuse` metric, client logs | Treat as token theft; revoke the family, force re-login for the user |
+| Uploads stuck `pending` | S3 event notification, DLQ depth, IAM on ingester | Replay DLQ messages; confirm bucket notification exists |
+| Images wrongly `rejected` | Moderation threshold, Rekognition response | Lower threshold, re-run ingester for the image, manual admin override |
+| Slow search | `pg_stat_statements`, missing index, large radius | Confirm GIST index is used (`EXPLAIN`), cap radius, analyze table |
+| DB connections exhausted | Proxy metrics, pool size | Reduce Lambda concurrency, confirm every function uses the proxy |
+| Cost spike | Cost Explorer by service | Check Rekognition call volume and NAT data processing |
+
+## Release checklist
+
+- [ ] CI green on the exact commit.
+- [ ] Migrations reviewed for locks; expand/contract followed.
+- [ ] `dev` and `staging` smoke tests pass, including the auth round-trip.
+- [ ] Load test passes at the agreed target (prod releases).
+- [ ] Dashboard and alarms show no new noise.
+- [ ] Rollback path verified (previous alias/version exists).
+- [ ] Signing key rotation completed if scheduled (old `kid` removed after the overlap).
+- [ ] Changelog entry and docs updated.
+
+## Tagging
+
+All resources are tagged `Project=real-estate-portal`, `Environment=<env>`, `Owner=<team>`, `ManagedBy=cdk`. Cost allocation reports use `Project` and `Environment`.

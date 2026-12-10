@@ -1,0 +1,387 @@
+# Database
+
+PostgreSQL 16 with PostGIS and `pg_trgm` on Amazon RDS, accessed through RDS Proxy. Schema and migrations live in `database/`.
+
+## Entity relationship
+
+```mermaid
+erDiagram
+  users ||--o{ listings : owns
+  users ||--o{ refresh_tokens : has
+  users ||--o{ one_time_tokens : has
+  listings ||--o{ listing_images : has
+  listing_images ||--o{ image_labels : labeled_with
+  locations }o--|| listings : "city lookup (loose)"
+
+  users {
+    uuid id PK
+    text email UK
+    text password_hash
+    text display_name
+    text role
+    text status
+    int token_version
+    timestamptz email_verified_at
+    timestamptz locked_until
+  }
+
+  refresh_tokens {
+    uuid id PK
+    uuid user_id FK
+    uuid family_id
+    char token_hash UK
+    timestamptz expires_at
+    timestamptz revoked_at
+  }
+
+  one_time_tokens {
+    uuid id PK
+    uuid user_id FK
+    text purpose
+    char token_hash UK
+    timestamptz expires_at
+    timestamptz used_at
+  }
+
+  listings {
+    uuid id PK
+    uuid owner_id FK
+    text title
+    text description
+    text property_type
+    text status
+    numeric price_amount
+    char currency
+    smallint bedrooms
+    numeric bathrooms
+    numeric area_sqm
+    text city
+    text state
+    char country
+    geography location
+    tsvector search_doc
+    timestamptz published_at
+    timestamptz deleted_at
+  }
+
+  listing_images {
+    uuid id PK
+    uuid listing_id FK
+    text s3_key UK
+    smallint position
+    text status
+    int width
+    int height
+    bigint size_bytes
+    text content_type
+    timestamptz created_at
+  }
+
+  image_labels {
+    bigserial id PK
+    uuid image_id FK
+    text name
+    numeric confidence
+    text parent_name
+    smallint taxonomy_level
+  }
+```
+
+## Enums
+
+```sql
+CREATE TYPE property_type AS ENUM ('apartment', 'house', 'land', 'office');
+CREATE TYPE listing_status AS ENUM ('draft', 'published', 'archived');
+CREATE TYPE image_status   AS ENUM ('pending', 'ready', 'rejected');
+CREATE TYPE user_role      AS ENUM ('user', 'agent', 'admin');
+CREATE TYPE user_status    AS ENUM ('active', 'disabled');
+CREATE TYPE one_time_token_purpose AS ENUM ('password_reset', 'email_verification');
+```
+
+## Tables
+
+### `users`
+
+The source of truth for identities, credentials, and roles. Created by `POST /auth/register` or the seed script.
+
+```sql
+CREATE TABLE users (
+  id                 uuid PRIMARY KEY,
+  email              text NOT NULL,
+  password_hash      text NOT NULL,
+  display_name       text,
+  role               user_role NOT NULL DEFAULT 'user',
+  status             user_status NOT NULL DEFAULT 'active',
+  email_verified_at  timestamptz,
+  token_version      integer NOT NULL DEFAULT 1,
+  failed_login_count smallint NOT NULL DEFAULT 0,
+  locked_until       timestamptz,
+  created_at         timestamptz NOT NULL DEFAULT now(),
+  updated_at         timestamptz NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX users_email_lower_idx ON users (lower(email));
+```
+
+- `password_hash` uses the `scrypt$N$r$p$salt$key` format (see [BACKEND.md](BACKEND.md)). Plaintext passwords are never stored or logged.
+- `token_version` is bumped on password reset and on an explicit "log out everywhere"; every access token carries it as `ver`.
+- `failed_login_count` and `locked_until` implement the login lockout. They are reset on a successful login.
+- `role` is application-managed (no external identity provider); promote with the admin API or the seed script.
+- `status='disabled'` blocks login and protected routes without deleting the account or its listings.
+
+### `refresh_tokens`
+
+One row per issued refresh token, grouped by `family_id` (the session).
+
+```sql
+CREATE TABLE refresh_tokens (
+  id             uuid PRIMARY KEY,
+  user_id        uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  family_id      uuid NOT NULL,
+  token_hash     char(64) NOT NULL UNIQUE,
+  expires_at     timestamptz NOT NULL,
+  created_at     timestamptz NOT NULL DEFAULT now(),
+  revoked_at     timestamptz,
+  replaced_by_id uuid REFERENCES refresh_tokens(id) ON DELETE SET NULL
+);
+```
+
+- Only `sha256(token)` (hex) is stored; the plaintext token exists only in the response to the client.
+- Rotation inserts a new row in the same family and sets `revoked_at` / `replaced_by_id` on the old row in one transaction.
+- Presenting a revoked token means reuse: revoke the whole family. A family is also revoked on password reset and logout-all.
+
+### `one_time_tokens`
+
+Single-use tokens for password reset and email verification.
+
+```sql
+CREATE TABLE one_time_tokens (
+  id         uuid PRIMARY KEY,
+  user_id    uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  purpose    one_time_token_purpose NOT NULL,
+  token_hash char(64) NOT NULL UNIQUE,
+  expires_at timestamptz NOT NULL,
+  used_at    timestamptz,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+```
+
+- Reset tokens expire in 1 hour; verification tokens in 24 hours.
+- Consumption is `UPDATE … SET used_at = now() WHERE token_hash = $1 AND used_at IS NULL AND expires_at > now() RETURNING user_id`, so concurrent use is safe.
+- The per-email reset rate limit (3/hour) is enforced by counting rows for that user with `purpose = 'password_reset'` and `created_at > now() - interval '1 hour'` — no separate counter table.
+
+### `listings`
+
+```sql
+CREATE TABLE listings (
+  id            uuid PRIMARY KEY,
+  owner_id      uuid NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
+  title         text NOT NULL CHECK (char_length(title) BETWEEN 5 AND 200),
+  description   text CHECK (char_length(description) <= 5000),
+  property_type property_type NOT NULL,
+  status        listing_status NOT NULL DEFAULT 'draft',
+  price_amount  numeric(14,2) NOT NULL CHECK (price_amount > 0),
+  currency      char(3) NOT NULL,
+  bedrooms      smallint CHECK (bedrooms BETWEEN 0 AND 50),
+  bathrooms     numeric(3,1) CHECK (bathrooms BETWEEN 0 AND 20),
+  area_sqm      numeric(10,2) CHECK (area_sqm > 0),
+  address_line1 text,
+  city          text NOT NULL,
+  state         text,
+  postal_code   text,
+  country       char(2) NOT NULL,
+  location      geography(Point, 4326) NOT NULL,
+  search_doc    tsvector GENERATED ALWAYS AS (
+                  setweight(to_tsvector('simple', coalesce(title, '')), 'A') ||
+                  setweight(to_tsvector('simple', coalesce(description, '')), 'B') ||
+                  setweight(to_tsvector('simple',
+                    coalesce(address_line1, '') || ' ' || coalesce(city, '') || ' ' ||
+                    coalesce(state, '') || ' ' || coalesce(country, '')), 'C')
+                ) STORED,
+  published_at  timestamptz,
+  created_at    timestamptz NOT NULL DEFAULT now(),
+  updated_at    timestamptz NOT NULL DEFAULT now(),
+  deleted_at    timestamptz
+);
+```
+
+`geography(Point,4326)` is chosen over `geometry` so `ST_DWithin` takes meters directly. The generated `search_doc` keeps full-text in sync without triggers; `'simple'` avoids language-specific stemming for mixed-language content.
+
+### `listing_images`
+
+```sql
+CREATE TABLE listing_images (
+  id            uuid PRIMARY KEY,
+  listing_id    uuid NOT NULL REFERENCES listings(id) ON DELETE CASCADE,
+  s3_key        text NOT NULL UNIQUE,
+  position      smallint NOT NULL DEFAULT 0,
+  status        image_status NOT NULL DEFAULT 'pending',
+  width         int,
+  height        int,
+  size_bytes    bigint CHECK (size_bytes > 0),
+  content_type  text NOT NULL,
+  created_at    timestamptz NOT NULL DEFAULT now(),
+  processed_at  timestamptz
+);
+```
+
+### `image_labels`
+
+```sql
+CREATE TABLE image_labels (
+  id             bigserial PRIMARY KEY,
+  image_id       uuid NOT NULL REFERENCES listing_images(id) ON DELETE CASCADE,
+  name           text NOT NULL,
+  confidence     numeric(5,2) NOT NULL CHECK (confidence BETWEEN 0 AND 100),
+  parent_name    text,
+  taxonomy_level smallint,
+  UNIQUE (image_id, name)
+);
+```
+
+Keep labels in a table (not JSONB) so search can join on `name` and so per-label analytics is cheap.
+
+### `locations`
+
+A curated lookup for autocomplete, refreshed by a seed script, not user-generated.
+
+```sql
+CREATE TABLE locations (
+  id         bigserial PRIMARY KEY,
+  city       text NOT NULL,
+  state      text,
+  country    char(2) NOT NULL,
+  location   geography(Point, 4326) NOT NULL,
+  population int,
+  UNIQUE (city, state, country)
+);
+```
+
+## Indexes
+
+```sql
+-- Geo and text
+CREATE INDEX listings_location_gix ON listings USING GIST (location);
+CREATE INDEX listings_search_doc_gin ON listings USING GIN (search_doc);
+CREATE INDEX users_email_trgm_idx ON users USING GIN (email gin_trgm_ops);
+
+-- Auth lookups
+CREATE INDEX refresh_tokens_user_idx ON refresh_tokens (user_id);
+CREATE INDEX refresh_tokens_family_idx ON refresh_tokens (family_id);
+CREATE INDEX refresh_tokens_active_expiry_idx ON refresh_tokens (expires_at)
+  WHERE revoked_at IS NULL;
+CREATE INDEX one_time_tokens_active_idx ON one_time_tokens (user_id, purpose)
+  WHERE used_at IS NULL;
+
+-- Feed and ownership
+CREATE INDEX listings_published_idx ON listings (published_at DESC)
+  WHERE status = 'published' AND deleted_at IS NULL;
+CREATE INDEX listings_owner_idx ON listings (owner_id, created_at DESC);
+
+-- Filters
+CREATE INDEX listings_price_idx ON listings (price_amount)
+  WHERE status = 'published' AND deleted_at IS NULL;
+CREATE INDEX listings_type_idx ON listings (property_type)
+  WHERE status = 'published' AND deleted_at IS NULL;
+
+-- Children
+CREATE INDEX listing_images_listing_idx ON listing_images (listing_id, position);
+CREATE INDEX image_labels_image_idx ON image_labels (image_id);
+CREATE INDEX image_labels_name_idx ON image_labels (name);
+```
+
+Do not add indexes speculatively; each one is a write cost. Measure with `pg_stat_statements` before adding more.
+
+## Query patterns
+
+### Radius search
+
+```sql
+SELECT id, title, price_amount, currency,
+       ST_Distance(location, $point) AS distance_m
+FROM listings
+WHERE status = 'published'
+  AND deleted_at IS NULL
+  AND ST_DWithin(location, $point, $radius_m)
+  AND ($min_price IS NULL OR price_amount >= $min_price)
+  AND ($max_price IS NULL OR price_amount <= $max_price)
+ORDER BY distance_m
+LIMIT $limit;
+```
+
+`$point` is `ST_SetSRID(ST_MakePoint($lng, $lat), 4326)::geography`. `ST_DWithin` uses the GIST index; `ST_Distance` in the select list does not cost an extra scan.
+
+### Bounding box
+
+```sql
+WHERE location && ST_MakeEnvelope($minLng, $minLat, $maxLng, $maxLat, 4326)::geography
+```
+
+`&&` is the index-using overlap operator. Always pair it with `ST_Intersects` if exactness is required.
+
+### Full-text
+
+```sql
+WHERE search_doc @@ plainto_tsquery('simple', $q)
+ORDER BY ts_rank(search_doc, plainto_tsquery('simple', $q)) DESC
+```
+
+### Refresh token rotation
+
+```sql
+BEGIN;
+SELECT id, user_id, family_id, expires_at, revoked_at
+FROM refresh_tokens
+WHERE token_hash = $1
+FOR UPDATE;
+
+-- revoked_at IS NOT NULL  -> revoke family, ROLLBACK, return 401
+-- expires_at < now()      -> ROLLBACK, return 401
+
+INSERT INTO refresh_tokens (id, user_id, family_id, token_hash, expires_at)
+VALUES ($new_id, $user_id, $family_id, $new_hash, $new_expiry);
+
+UPDATE refresh_tokens
+SET revoked_at = now(), replaced_by_id = $new_id
+WHERE id = $1;
+COMMIT;
+```
+
+The `FOR UPDATE` lock makes concurrent refreshes resolve deterministically: one wins, the other is treated as reuse and revokes the family. Clients send refreshes single-flight.
+
+### Keyset pagination
+
+Use `(sort_value, id)` tuples, never `OFFSET`:
+
+```sql
+WHERE (published_at, id) < ($cursor_ts, $cursor_id)
+ORDER BY published_at DESC, id DESC
+LIMIT $limit;
+```
+
+For `distance` sort, the cursor carries `distance_m` rounded to 3 decimals plus `id`.
+
+## Migrations
+
+- Tool: `drizzle-kit`. Schema in `database/schema/*.ts`; generated SQL in `database/migrations/*.sql`; snapshots committed.
+- **Forward-only in shared environments.** No down migrations in `staging`/`prod`; fix forward.
+- Use expand/contract for breaking changes: add nullable column → backfill → switch reads → drop old column in a later release.
+- Applied by a dedicated `MigrateLambda` (same VPC and security group as the API Lambda) invoked from CI after `cdk deploy`, guarded by `pg_advisory_lock(4921)` so concurrent runs are safe.
+- Local: `pnpm db:migrate` runs the same SQL against the Docker Postgres.
+- Every migration must be reviewed for lock duration; `CREATE INDEX CONCURRENTLY` for large tables (run outside a transaction, which drizzle supports via a separate migration file).
+
+## Connection handling
+
+- Lambda connects to **RDS Proxy**, never to the instance endpoint.
+- RDS Proxy IAM authentication; no password in the environment.
+- `pg` pool size 1 per execution environment; RDS Proxy multiplexes across concurrency.
+- Set `statement_timeout = 5s` and `idle_in_transaction_session_timeout = 10s`.
+- If transaction pooling mode is used, disable prepared statements in the driver (`prepare: false`) — unnamed statements only.
+
+## Retention and cleanup
+
+- Soft-deleted listings (`deleted_at`) are purged after 30 days by a scheduled job that also deletes S3 objects for cascaded images.
+- `image_labels` and `listing_images` follow the listing via `ON DELETE CASCADE` on hard purge.
+- `refresh_tokens` are deleted 30 days after `expires_at` (allows reuse detection to outlive the token).
+- `one_time_tokens` are deleted 24 hours after `expires_at`.
+- RDS automated backups: 7 days (dev), 14 days (prod); PITR enabled.
+- `pg_stat_statements` enabled in the parameter group for slow-query review.
