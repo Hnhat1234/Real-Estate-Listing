@@ -70,8 +70,6 @@ Prerequisites:
 - AWS CLI v2 and AWS CDK v2
 - An AWS account with permissions to create the stacks in `aws/`
 
-The repository is specification-only for now: `aws/`, `backend/`, `database/`, `frontend/`, and `scripts/` hold placeholders, so the commands below describe the intended layout rather than a working setup (see [Status](#status)).
-
 ## Configuration
 
 Environment variables:
