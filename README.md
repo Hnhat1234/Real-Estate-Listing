@@ -84,7 +84,7 @@ Local AWS emulation (S3, Rekognition) is optional and documented in [docs/TESTIN
 
 ## Configuration
 
-All configuration is environment-driven. Local values live in `.env.local` (frontend) and `.env` (backend); deployed values come from SSM Parameter Store / Secrets Manager and CDK stack outputs.
+Environment variables:
 
 | Variable | Scope | Purpose |
 | --- | --- | --- |
@@ -100,8 +100,6 @@ All configuration is environment-driven. Local values live in `.env.local` (fron
 | `REKOGNITION_MIN_CONFIDENCE` | backend | Label confidence cutoff (default 75) |
 | `MODERATION_BLOCK_THRESHOLD` | backend | Moderation action cutoff (default 80) |
 | `LOG_LEVEL` | backend | `debug` / `info` / `warn` / `error` |
-
-Secrets are never committed. `.env*` files are gitignored except `.env.example`.
 
 ## Testing
 

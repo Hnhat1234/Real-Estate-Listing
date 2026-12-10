@@ -37,10 +37,6 @@ pnpm test:e2e             # static build + API + Playwright
 pnpm test:load            # k6 against dev, not in CI
 ```
 
-## Coverage
-
-Coverage is a floor, not a target: changed lines must be covered, and auth plus domain logic need both unit and integration tests. CDK changes are validated by snapshotting the synthesized template.
-
 ## CI
 
 `verify` runs lint → typecheck → unit → integration → frontend build → Playwright. `deploy-dev` depends on it; `deploy-prod` adds a manual approval. Playwright retries once in CI; a test that only passes on retry is quarantined.
