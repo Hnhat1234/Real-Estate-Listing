@@ -1,3 +1,4 @@
 .env
 .commandcode/
 node_modules/
+.build/

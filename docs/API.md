@@ -330,6 +330,366 @@ Limits: 30 images per listing, 15 MB per image, `image/jpeg|png|webp`. Exceeding
 }
 ```
 
+## API Gateway integration
+
+Every route uses a Lambda proxy integration (`AWS_PROXY`, payload format `2.0`). API Gateway performs no request validation, mapping templates, or response models; the handler validates input and serializes output. The integration blocks are therefore shared, and only the method request and success status differ per route.
+
+### Method request
+
+`owner` means a valid bearer token whose `sub` owns the listing; `agent` means a valid bearer token with role `agent` or `admin`. Missing or invalid tokens are rejected by the authorizer (`401`); role and ownership checks happen in the handler (`403`).
+
+| Method | Path | Auth | Path parameters | Query parameters | Body |
+| --- | --- | --- | --- | --- | --- |
+| `GET` | `/health` | none | — | — | — |
+| `POST` | `/auth/register` | none | — | — | `{ email, password, displayName }` |
+| `POST` | `/auth/login` | none | — | — | `{ email, password }` |
+| `POST` | `/auth/refresh` | none | — | — | `{ refreshToken }` |
+| `POST` | `/auth/logout` | bearer | — | — | `{ refreshToken }` |
+| `POST` | `/auth/forgot-password` | none | — | — | `{ email }` |
+| `POST` | `/auth/reset-password` | none | — | — | `{ token, newPassword }` |
+| `POST` | `/auth/verify-email` | none | — | — | `{ token }` |
+| `GET` | `/listings` | none | — | filters, `sort`, `cursor`, `limit` | — |
+| `GET` | `/listings/{id}` | none | `id` | — | — |
+| `GET` | `/locations/suggest` | none | — | `q`, `limit` | — |
+| `POST` | `/listings` | agent | — | — | listing fields |
+| `PATCH` | `/listings/{id}` | owner | `id` | — | partial listing fields |
+| `DELETE` | `/listings/{id}` | owner | `id` | — | — |
+| `POST` | `/listings/{id}/publish` | owner | `id` | — | — |
+| `POST` | `/listings/{id}/archive` | owner | `id` | — | — |
+| `POST` | `/listings/{id}/images` | owner | `id` | — | `{ contentType, sizeBytes }` |
+| `POST` | `/listings/{id}/images/{imageId}/complete` | owner | `id`, `imageId` | — | — |
+| `DELETE` | `/listings/{id}/images/{imageId}` | owner | `id`, `imageId` | — | — |
+| `PATCH` | `/listings/{id}/images/order` | owner | `id` | — | `{ imageIds }` |
+| `GET` | `/me` | bearer | — | — | — |
+| `GET` | `/me/listings` | agent | — | `cursor`, `limit` | — |
+
+Protected routes add a `REQUEST` Lambda authorizer with `identitySource: ["$request.header.Authorization"]`. It receives the same path, query, and headers as the integration request, and returns `{ "isAuthorized": true, "context": { "userId", "role", "sid", "ver" } }` or `{ "isAuthorized": false }`. A denial returns `401` and the handler is not invoked.
+
+### Integration request
+
+The handler receives the payload-format-2.0 event for every route:
+
+```json
+{
+  "version": "2.0",
+  "routeKey": "PATCH /listings/{id}",
+  "rawPath": "/v1/listings/0192f3a4-5b6c-7d8e-9f01-23456789abcd",
+  "rawQueryString": "",
+  "headers": {
+    "authorization": "Bearer eyJhbGciOiJIUzI1NiIs...",
+    "content-type": "application/json"
+  },
+  "pathParameters": { "id": "0192f3a4-5b6c-7d8e-9f01-23456789abcd" },
+  "requestContext": {
+    "http": { "method": "PATCH", "path": "/v1/listings/0192f3a4-5b6c-7d8e-9f01-23456789abcd" },
+    "authorizer": {
+      "lambda": { "userId": "0192f3a4-...", "role": "agent", "sid": "0192f3a4-...", "ver": 3 }
+    },
+    "requestId": "b1e6c0f2-7a4f-4d1e-9f0a-2c3d4e5f6a7b"
+  },
+  "body": "{\"title\":\"Updated title\"}",
+  "isBase64Encoded": false
+}
+```
+
+- `pathParameters` carries `id` and, where applicable, `imageId`.
+- `queryStringParameters` carries list filters; repeated `propertyType` values arrive comma-joined.
+- `body` is a raw JSON string. `requestContext.authorizer.lambda` is absent on public routes.
+
+### Integration response
+
+The handler returns a proxy response; there are no mapping templates:
+
+```json
+{
+  "statusCode": 200,
+  "headers": {
+    "Content-Type": "application/json",
+    "Access-Control-Allow-Origin": "https://<site-origin>"
+  },
+  "body": "{\"id\":\"0192f3a4-5b6c-7d8e-9f01-23456789abcd\"}",
+  "isBase64Encoded": false
+}
+```
+
+`body` is always a JSON string. `202` and `204` responses omit it. Errors use the [error envelope](#error-response). Preflight `OPTIONS` is handled by the HTTP API CORS configuration and never invokes the handler.
+
+### Method response
+
+| Method | Path | Success | Errors |
+| --- | --- | --- | --- |
+| `GET` | `/health` | `200` | — |
+| `POST` | `/auth/register` | `201` | `400`, `409` |
+| `POST` | `/auth/login` | `200` | `400`, `401`, `403` |
+| `POST` | `/auth/refresh` | `200` | `400`, `401` |
+| `POST` | `/auth/logout` | `204` | `401` |
+| `POST` | `/auth/forgot-password` | `202` | `400` |
+| `POST` | `/auth/reset-password` | `204` | `400` |
+| `POST` | `/auth/verify-email` | `204` | `400` |
+| `GET` | `/listings` | `200` | `400` |
+| `GET` | `/listings/{id}` | `200` | `404` |
+| `GET` | `/locations/suggest` | `200` | `400` |
+| `POST` | `/listings` | `201` | `400`, `401`, `403` |
+| `PATCH` | `/listings/{id}` | `200` | `400`, `401`, `403`, `404`, `409` |
+| `DELETE` | `/listings/{id}` | `204` | `401`, `403`, `404` |
+| `POST` | `/listings/{id}/publish` | `200` | `401`, `403`, `404`, `409` |
+| `POST` | `/listings/{id}/archive` | `200` | `401`, `403`, `404`, `409` |
+| `POST` | `/listings/{id}/images` | `201` | `400`, `401`, `403`, `404` |
+| `POST` | `/listings/{id}/images/{imageId}/complete` | `200` | `401`, `403`, `404` |
+| `DELETE` | `/listings/{id}/images/{imageId}` | `204` | `401`, `403`, `404` |
+| `PATCH` | `/listings/{id}/images/order` | `200` | `400`, `401`, `403`, `404` |
+| `GET` | `/me` | `200` | `401`, `403` |
+| `GET` | `/me/listings` | `200` | `401`, `403` |
+
+All routes can also return `429 RATE_LIMITED` and `500 INTERNAL_ERROR`. The handler's `statusCode` and headers pass through unchanged; no method response models are configured.
+
+## Request body models
+
+JSON Schema draft-04 (the format used by API Gateway REST API models), one self-contained schema per model. All models reject unknown fields, matching the strict-validation rule. HTTP APIs do not attach models at the gateway, so the handler validates against these schemas; attach them to method requests only if the API is REST.
+
+| Endpoint | Model |
+| --- | --- |
+| `POST /auth/register` | `RegisterRequest` |
+| `POST /auth/login` | `LoginRequest` |
+| `POST /auth/refresh` | `RefreshRequest` |
+| `POST /auth/logout` | `LogoutRequest` |
+| `POST /auth/forgot-password` | `ForgotPasswordRequest` |
+| `POST /auth/reset-password` | `ResetPasswordRequest` |
+| `POST /auth/verify-email` | `VerifyEmailRequest` |
+| `POST /listings` | `CreateListingRequest` |
+| `PATCH /listings/{id}` | `UpdateListingRequest` |
+| `POST /listings/{id}/images` | `CreateImageUploadRequest` |
+| `PATCH /listings/{id}/images/order` | `ReorderImagesRequest` |
+
+### RegisterRequest
+
+```json
+{
+  "$schema": "http://json-schema.org/draft-04/schema#",
+  "title": "RegisterRequest",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["email", "password", "displayName"],
+  "properties": {
+    "email": { "type": "string", "format": "email", "maxLength": 254 },
+    "password": { "type": "string", "minLength": 12, "maxLength": 128 },
+    "displayName": { "type": "string", "minLength": 1 }
+  }
+}
+```
+
+### LoginRequest
+
+```json
+{
+  "$schema": "http://json-schema.org/draft-04/schema#",
+  "title": "LoginRequest",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["email", "password"],
+  "properties": {
+    "email": { "type": "string", "format": "email", "maxLength": 254 },
+    "password": { "type": "string", "minLength": 1 }
+  }
+}
+```
+
+### RefreshRequest
+
+```json
+{
+  "$schema": "http://json-schema.org/draft-04/schema#",
+  "title": "RefreshRequest",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["refreshToken"],
+  "properties": {
+    "refreshToken": { "type": "string", "minLength": 1 }
+  }
+}
+```
+
+### LogoutRequest
+
+```json
+{
+  "$schema": "http://json-schema.org/draft-04/schema#",
+  "title": "LogoutRequest",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["refreshToken"],
+  "properties": {
+    "refreshToken": { "type": "string", "minLength": 1 }
+  }
+}
+```
+
+### ForgotPasswordRequest
+
+```json
+{
+  "$schema": "http://json-schema.org/draft-04/schema#",
+  "title": "ForgotPasswordRequest",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["email"],
+  "properties": {
+    "email": { "type": "string", "format": "email", "maxLength": 254 }
+  }
+}
+```
+
+### ResetPasswordRequest
+
+```json
+{
+  "$schema": "http://json-schema.org/draft-04/schema#",
+  "title": "ResetPasswordRequest",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["token", "newPassword"],
+  "properties": {
+    "token": { "type": "string", "minLength": 1 },
+    "newPassword": { "type": "string", "minLength": 12, "maxLength": 128 }
+  }
+}
+```
+
+### VerifyEmailRequest
+
+```json
+{
+  "$schema": "http://json-schema.org/draft-04/schema#",
+  "title": "VerifyEmailRequest",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["token"],
+  "properties": {
+    "token": { "type": "string", "minLength": 1 }
+  }
+}
+```
+
+### CreateListingRequest
+
+```json
+{
+  "$schema": "http://json-schema.org/draft-04/schema#",
+  "title": "CreateListingRequest",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["title", "propertyType", "priceAmount", "currency", "address", "lat", "lng"],
+  "properties": {
+    "title": { "type": "string", "minLength": 1 },
+    "description": { "type": "string" },
+    "propertyType": { "type": "string", "enum": ["apartment", "house", "land", "office"] },
+    "priceAmount": { "type": "number", "minimum": 0, "exclusiveMinimum": true, "multipleOf": 0.01 },
+    "currency": { "type": "string", "pattern": "^[A-Z]{3}$" },
+    "bedrooms": { "type": "integer", "minimum": 0 },
+    "bathrooms": { "type": "number", "minimum": 0 },
+    "areaSqm": { "type": "number", "minimum": 0, "exclusiveMinimum": true },
+    "address": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["city", "country"],
+      "properties": {
+        "line1": { "type": "string", "minLength": 1 },
+        "city": { "type": "string", "minLength": 1 },
+        "state": { "type": "string", "minLength": 1 },
+        "postalCode": { "type": "string", "minLength": 1 },
+        "country": { "type": "string", "pattern": "^[A-Z]{2}$" }
+      }
+    },
+    "lat": { "type": "number", "minimum": -90, "maximum": 90 },
+    "lng": { "type": "number", "minimum": -180, "maximum": 180 }
+  }
+}
+```
+
+### UpdateListingRequest
+
+```json
+{
+  "$schema": "http://json-schema.org/draft-04/schema#",
+  "title": "UpdateListingRequest",
+  "type": "object",
+  "additionalProperties": false,
+  "minProperties": 1,
+  "properties": {
+    "title": { "type": "string", "minLength": 1 },
+    "description": { "type": "string" },
+    "propertyType": { "type": "string", "enum": ["apartment", "house", "land", "office"] },
+    "priceAmount": { "type": "number", "minimum": 0, "exclusiveMinimum": true, "multipleOf": 0.01 },
+    "currency": { "type": "string", "pattern": "^[A-Z]{3}$" },
+    "bedrooms": { "type": "integer", "minimum": 0 },
+    "bathrooms": { "type": "number", "minimum": 0 },
+    "areaSqm": { "type": "number", "minimum": 0, "exclusiveMinimum": true },
+    "address": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["city", "country"],
+      "properties": {
+        "line1": { "type": "string", "minLength": 1 },
+        "city": { "type": "string", "minLength": 1 },
+        "state": { "type": "string", "minLength": 1 },
+        "postalCode": { "type": "string", "minLength": 1 },
+        "country": { "type": "string", "pattern": "^[A-Z]{2}$" }
+      }
+    },
+    "lat": { "type": "number", "minimum": -90, "maximum": 90 },
+    "lng": { "type": "number", "minimum": -180, "maximum": 180 }
+  }
+}
+```
+
+### CreateImageUploadRequest
+
+```json
+{
+  "$schema": "http://json-schema.org/draft-04/schema#",
+  "title": "CreateImageUploadRequest",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["contentType", "sizeBytes"],
+  "properties": {
+    "contentType": { "type": "string", "enum": ["image/jpeg", "image/png", "image/webp"] },
+    "sizeBytes": { "type": "integer", "minimum": 1, "maximum": 15728640 }
+  }
+}
+```
+
+### ReorderImagesRequest
+
+```json
+{
+  "$schema": "http://json-schema.org/draft-04/schema#",
+  "title": "ReorderImagesRequest",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["imageIds"],
+  "properties": {
+    "imageIds": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 30,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-7[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$"
+      }
+    }
+  }
+}
+```
+
+Rules the handler enforces that JSON Schema cannot express:
+
+- `POST /auth/register` rejects a password equal to `email` or `displayName`.
+- `PATCH /listings/{id}` rejects `status`; publish and archive are separate routes.
+- `PATCH /listings/{id}/images/order` must reference only that listing's images.
+- A listing may have at most 30 images; `sizeBytes` is capped at 15 MiB (`15728640`).
+- Ownership and role checks run after schema validation.
+
 ## CORS
 
 Allowed origin: the site origin from CDK context. Allowed methods: `GET, POST, PATCH, DELETE, OPTIONS`. Allowed headers: `Authorization, Content-Type`. No credentials (bearer tokens, not cookies).

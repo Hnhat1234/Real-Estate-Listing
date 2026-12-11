@@ -1,0 +1,96 @@
+name: Deploy Backend
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "docs/API.md"
+      - "backend/**"
+      - "scripts/**"
+      - ".github/workflows/deploy-backend.yml"
+  workflow_dispatch:
+    inputs:
+      action:
+        description: "Apply or delete the backend resources"
+        type: choice
+        options: [apply, delete]
+        default: apply
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: deploy-backend
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: ${{ vars.AWS_REGION || 'ap-southeast-2' }}
+  API_NAME: ${{ vars.API_NAME || 'real-easte-listing-dev' }}
+  API_STAGE: ${{ vars.API_STAGE || 'v1' }}
+  LAMBDA_FUNCTION_NAME: ${{ vars.LAMBDA_FUNCTION_NAME || 'real-estate-listing-dev' }}
+  LAMBDA_ALIAS: ${{ vars.LAMBDA_ALIAS }}
+  CORS_ALLOW_ORIGIN: ${{ vars.CORS_ALLOW_ORIGIN }}
+
+jobs:
+  build-and-test:
+    if: ${{ github.event_name != 'workflow_dispatch' || github.event.inputs.action != 'delete' }}
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+
+      - name: Install
+        run: npm ci
+
+      - name: Build
+        run: npm run build
+
+      - name: Test
+        run: npm test
+
+  deploy:
+    needs: build-and-test
+    if: ${{ github.event_name != 'workflow_dispatch' || github.event.inputs.action != 'delete' }}
+    runs-on: ubuntu-latest
+    environment: dev
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+          role-session-name: gha-backend-${{ github.run_id }}
+
+      - name: Deploy Lambda
+        env:
+          LAMBDA_ROLE_ARN: ${{ vars.LAMBDA_ROLE_ARN }}
+        run: bash scripts/deploy-lambda.sh
+
+      - name: Sync API Gateway
+        run: bash scripts/api-gateway.sh apply
+
+  delete:
+    if: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.action == 'delete' }}
+    runs-on: ubuntu-latest
+    environment: dev
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+          role-session-name: gha-backend-delete-${{ github.run_id }}
+
+      - name: Delete API Gateway
+        run: bash scripts/api-gateway.sh delete
