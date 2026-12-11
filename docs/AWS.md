@@ -6,9 +6,9 @@ How the portal is deployed on AWS. All resources are defined in `aws/` (AWS CDK 
 
 | Environment | Account | Region | Purpose |
 | --- | --- | --- | --- |
-| `dev` | AWS account *(assumption: separate)* | `ap-southeast-1` | Daily development, auto-deploy on merge |
-| `staging` | AWS account *(assumption: separate)* | `ap-southeast-1` | Pre-prod validation, prod-like data volume |
-| `prod` | AWS account *(assumption: separate)* | `ap-southeast-1` | Customer traffic |
+| `dev` | AWS account *(assumption: separate)* | `ap-southeast-2` | Daily development, auto-deploy on merge |
+| `staging` | AWS account *(assumption: separate)* | `ap-southeast-2` | Pre-prod validation, prod-like data volume |
+| `prod` | AWS account *(assumption: separate)* | `ap-southeast-2` | Customer traffic |
 
 A single account with stack-name prefixes is a cheaper alternative if account separation is not available. Region is a CDK context value, not hardcoded.
 
