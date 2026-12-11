@@ -696,4 +696,4 @@ Allowed origin: the site origin from CDK context. Allowed methods: `GET, POST, P
 
 ## Versioning
 
-The path carries the major version (`/v1`). Additive changes (new optional fields, new endpoints) do not bump it. Breaking changes ship as `/v2` with both versions running during a migration window.
+The path carries the major version (`/v1`). Additive changes (new optional fields, new endpoints) do not bump it. Breaking changes ship as `/v2` with both versions running during a migration window . 
