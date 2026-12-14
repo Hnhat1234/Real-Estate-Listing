@@ -2,7 +2,7 @@ name: Deploy Site
 
 on:
   push:
-    branches: [dev]
+    branches-ignore: [main]
     paths:
       - "frontend/**"
       - ".github/workflows/deploy-site.yml"
@@ -61,6 +61,7 @@ jobs:
 
   deploy:
     needs: build-and-test
+    if: ${{ github.ref == 'refs/heads/dev' }}
     runs-on: ubuntu-latest
     environment: dev
     steps:

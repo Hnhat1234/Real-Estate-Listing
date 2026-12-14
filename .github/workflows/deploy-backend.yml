@@ -2,7 +2,7 @@ name: Deploy Backend
 
 on:
   push:
-    branches: [dev]
+    branches-ignore: [main]
     paths:
       - "docs/API.md"
       - "backend/**"
@@ -59,7 +59,7 @@ jobs:
 
   deploy:
     needs: build-and-test
-    if: ${{ github.event_name != 'workflow_dispatch' || github.event.inputs.action != 'delete' }}
+    if: ${{ github.ref == 'refs/heads/dev' && (github.event_name != 'workflow_dispatch' || github.event.inputs.action != 'delete') }}
     runs-on: ubuntu-latest
     environment: dev
     steps:
