@@ -1,25 +1,22 @@
-# Báo cáo tiến độ Tuần 2
+# Báo cáo tuần 2
 
-## Kết quả trong tuần
+**Thời gian** [Điền khung tuần] · [Mã nguồn GitHub](https://github.com/Hnhat1234/Real-Estate-Listing)
 
-### Tính năng chính đã triển khai
+## Công việc và số giờ
 
-### Kiểm thử từng thành phần trên AWS
-
-## Minh chứng và liên kết
-
-| Hạng mục | Môi trường | Ảnh, sơ đồ hoặc liên kết mã nguồn |
-| --- | --- | --- |
-| | | |
-
-## Worklog
-
-| Ngày | Thành viên | Vai trò | Công việc | Số giờ |
-| --- | --- | --- | --- | ---: |
+| Thành viên | MSSV | Vai trò và công việc | Số giờ thực tế | Minh chứng |
+| --- | --- | --- | --- | --- |
+| | | | | |
 | | | | | |
 
-## Việc còn thiếu và vướng mắc
+## Kết quả có minh chứng trong tuần
 
-## Kế hoạch tuần tiếp theo
+[Ghi tính năng đã chạy, môi trường, kết quả kiểm thử và link minh chứng. Nêu việc còn thiếu.]
 
-## Phần có AI hỗ trợ
+## Kế hoạch tuần 3
+
+[Ghi việc sẽ làm và kết quả cần đạt.]
+
+## Khai báo sử dụng AI
+
+[Ghi công cụ và phần việc có AI hỗ trợ.]

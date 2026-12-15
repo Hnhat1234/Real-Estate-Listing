@@ -1,27 +1,22 @@
-# Báo cáo tiến độ Tuần 4
+# Báo cáo tuần 4
 
-## Kết quả trong tuần
+**Thời gian** [Điền khung tuần] · [Mã nguồn GitHub](https://github.com/Hnhat1234/Real-Estate-Listing)
 
-### Kiểm thử toàn hệ thống
+## Công việc và số giờ
 
-### Chi phí và dọn tài nguyên
-
-### Chuẩn bị báo cáo và demo
-
-## Minh chứng và liên kết
-
-| Hạng mục | Môi trường | Ảnh, sơ đồ hoặc liên kết mã nguồn |
-| --- | --- | --- |
-| | | |
-
-## Worklog
-
-| Ngày | Thành viên | Vai trò | Công việc | Số giờ |
-| --- | --- | --- | --- | ---: |
+| Thành viên | MSSV | Vai trò và công việc | Số giờ thực tế | Minh chứng |
+| --- | --- | --- | --- | --- |
+| | | | | |
 | | | | | |
 
-## Việc còn thiếu và vướng mắc
+## Kết quả có minh chứng trong tuần
 
-## Kế hoạch tuần tiếp theo
+[Ghi kết quả kiểm thử, tổng chi phí và tài nguyên đã dọn kèm link minh chứng. Gắn link báo cáo, sơ đồ và video demo tối đa 10 phút.]
 
-## Phần có AI hỗ trợ
+## Chuẩn bị phản biện và demo
+
+[Ghi việc còn cần hoàn tất trước buổi trình bày.]
+
+## Khai báo sử dụng AI
+
+[Ghi công cụ và phần việc có AI hỗ trợ.]
