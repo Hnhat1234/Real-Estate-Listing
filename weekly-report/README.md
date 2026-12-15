@@ -1,16 +1,20 @@
-# Báo cáo tiến độ hàng tuần
+# Báo cáo hàng tuần
 
-**Ưu tiên hiện tại:** [Báo cáo Tuần 1](week-01/report.md). Mốc 11/12 đã quá hạn.
+Dán nội dung `report.md` của tuần tương ứng trực tiếp vào website môn học. Dùng [báo cáo Tuần 1](week-01/report.md) làm mẫu về bố cục và cách viết.
 
-| Tuần | Hạn nộp | Trọng tâm |
-| --- | --- | --- |
-| [01](week-01/report.md) | 11/12 | Tìm hiểu dịch vụ, vẽ kiến trúc, chuẩn bị hạ tầng AWS Learner Lab và gắn tag |
-| [02](week-02/report.md) | 18/12 | Triển khai tính năng chính trên AWS và kiểm thử từng phần |
-| [03](week-03/report.md) | 25/12 | Tích hợp, bảo mật, giám sát và tự động hóa |
-| [04](week-04/report.md) | 01/01 | Kiểm thử tổng thể, tối ưu chi phí, dọn tài nguyên và chuẩn bị demo |
+| Báo cáo Markdown | Hạn nộp |
+| --- | --- |
+| [Tuần 1 · Bản nộp lại](week-01/report.md) | 11/12 |
+| [Tuần 2](week-02/report.md) | 18/12 |
+| [Tuần 3](week-03/report.md) | 25/12 |
+| [Tuần 4](week-04/report.md) | 01/01 |
 
-- `report.md` có dàn ý, bảng worklog và phần ghi nhận AI hỗ trợ. Điền vai trò và số giờ thực tế của từng thành viên. Mức yêu cầu là ít nhất 8 giờ mỗi tuần cho mỗi sinh viên.
-- `evidence/` dành cho ảnh AWS Console hoặc CLI của tuần đó. Gắn ảnh với mục công việc tương ứng trong báo cáo. Ảnh minh chứng cần thể hiện Account ID, Region và thời gian.
-- Phân biệt phần đã chạy local, phần đã chạy trên Learner Lab và phần chưa xác minh. Tham chiếu sơ đồ và mã nguồn hiện có bằng liên kết.
+## Cách viết báo cáo
 
-Xem đầy đủ [yêu cầu môn học](../requirements.md).
+1. **Mở đầu** ghi tên đề tài, link repo, bài toán và các yêu cầu chính bằng lời dễ hiểu. Đặt sơ đồ trước bảng công việc. Nhúng PNG từ GitHub và để link Draw.io ngay dưới ảnh.
+2. **Công việc và số giờ** ghi tên, MSSV, vai trò, việc cụ thể và số giờ thực tế của từng người. Dùng đúng link nhóm cung cấp, để nhãn ngắn như “Commit”. Đề yêu cầu ít nhất 8 giờ/người/tuần.
+3. **Kết quả trong tuần** viết bằng câu ngắn, gắn link minh chứng vào cụm từ mô tả công việc. Ghi rõ phần đang thiết kế, chạy local, chạy thử trên dev hoặc đã xác minh trên Learner Lab. Lược ngày tháng trong phần diễn giải. Kiểm tra commit có nằm trong khung tuần và ghi rõ nếu minh chứng được bổ sung sau kỳ báo cáo.
+4. **Kế hoạch tuần sau** ghi việc sẽ làm và kết quả cần kiểm tra hoặc lưu minh chứng.
+5. **Khai báo AI** ghi đúng phần ChatGPT đã hỗ trợ, chẳng hạn tìm thông tin, lên ý tưởng, đề xuất kế hoạch, phác thảo kiến trúc và dựng khung mã nguồn. Ghi rõ nhóm đọc, tìm hiểu và duyệt bản nháp trước khi đưa mã vào dự án nếu đó là quy trình đã thực hiện.
+
+Trước khi dán lên website, kiểm tra thầy mở được repo và các link minh chứng. Lưu ảnh Learner Lab trong `evidence/` với Account ID, Region và thời gian. [Yêu cầu môn học](../requirements.md)

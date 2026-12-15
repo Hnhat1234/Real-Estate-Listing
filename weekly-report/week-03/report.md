@@ -1,27 +1,22 @@
-# Báo cáo tiến độ Tuần 3
+# Báo cáo tuần 3
 
-## Kết quả trong tuần
+**Thời gian** [Điền khung tuần] · [Mã nguồn GitHub](https://github.com/Hnhat1234/Real-Estate-Listing)
 
-### Tích hợp các thành phần
+## Công việc và số giờ
 
-### Bảo mật và giám sát bằng CloudWatch
-
-### Tự động hóa và IaC
-
-## Minh chứng và liên kết
-
-| Hạng mục | Môi trường | Ảnh, sơ đồ hoặc liên kết mã nguồn |
-| --- | --- | --- |
-| | | |
-
-## Worklog
-
-| Ngày | Thành viên | Vai trò | Công việc | Số giờ |
-| --- | --- | --- | --- | ---: |
+| Thành viên | MSSV | Vai trò và công việc | Số giờ thực tế | Minh chứng |
+| --- | --- | --- | --- | --- |
+| | | | | |
 | | | | | |
 
-## Việc còn thiếu và vướng mắc
+## Kết quả có minh chứng trong tuần
 
-## Kế hoạch tuần tiếp theo
+[Ghi kết quả tích hợp, bảo mật, CloudWatch và tự động hóa kèm link minh chứng. Nêu việc còn thiếu.]
 
-## Phần có AI hỗ trợ
+## Kế hoạch tuần 4
+
+[Ghi việc sẽ làm và kết quả cần đạt.]
+
+## Khai báo sử dụng AI
+
+[Ghi công cụ và phần việc có AI hỗ trợ.]
