@@ -1,6 +1,6 @@
 # Database
 
-PostgreSQL 16 with PostGIS and `pg_trgm` on Amazon RDS, accessed through RDS Proxy. Schema and migrations live in `database/`.
+`database/schema.sql` is the initial schema for local PostgreSQL 16 with PostGIS and `pg_trgm`. The RDS deployment, Lambda connection setup, and migration tooling below are planned.
 
 ## Entity relationship
 
@@ -371,8 +371,7 @@ For `distance` sort, the cursor carries `distance_m` rounded to 3 decimals plus 
 
 ## Connection handling
 
-- Lambda connects to **RDS Proxy**, never to the instance endpoint.
-- RDS Proxy IAM authentication; no password in the environment.
+- Use **RDS Proxy** with IAM authentication when Learner Lab supports it and provides a compatible role. If the lab cannot provision the proxy, connect Lambda to the private RDS instance endpoint and read the database username and password from Secrets Manager at runtime.
 - `pg` pool size 1 per execution environment; RDS Proxy multiplexes across concurrency.
 - Set `statement_timeout = 5s` and `idle_in_transaction_session_timeout = 10s`.
 - If transaction pooling mode is used, disable prepared statements in the driver (`prepare: false`) — unnamed statements only.

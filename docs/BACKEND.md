@@ -1,8 +1,8 @@
 # Backend
 
-Node.js service running on AWS Lambda, behind API Gateway. It owns the REST API, authentication, and the image-ingestion pipeline.
+The current Express service serves `GET /health` locally and through its Lambda adapter. The REST API, authentication, database access, and image-ingestion pipeline below are planned. See [deployment status](DEPLOYMENT.md#current-status) for the prior AWS runs.
 
-## Layout
+## Planned layout
 
 ```
 backend/
@@ -24,7 +24,7 @@ backend/
       locations/          # autocomplete
       users/              # /me, admin role changes
     db/
-      client.ts           # pg Pool + RDS Proxy IAM auth, module-scoped
+      client.ts           # module-scoped pg Pool for proxy or private RDS
       schema/             # drizzle tables (mirrors database/schema)
     lib/
       errors.ts           # AppError subclasses + codes
@@ -61,7 +61,7 @@ Routing table mirrors [API.md](API.md). All routes are mounted under `/v1`.
 ## Data access
 
 - `pg.Pool` created once at module scope, max 1 connection, reused across invocations.
-- Connect to **RDS Proxy** with **IAM auth** (`@aws-sdk/rds-signer`), so no DB password exists in the environment.
+- Use **RDS Proxy** with **IAM auth** (`@aws-sdk/rds-signer`) when Learner Lab supports it. If the lab cannot provision the proxy, connect to the private RDS instance endpoint and read the database username and password from Secrets Manager at runtime.
 - Drizzle for typed queries. `prepare: false` when the proxy runs in transaction-pooling mode.
 - Every query is parameterized; no string interpolation of identifiers.
 - Repositories return domain objects, never raw rows. Services own transactions (`db.transaction`).
@@ -174,7 +174,7 @@ sequenceDiagram
   API->>DB: insert listing_images (pending)
   API-->>B: presigned PUT
   B->>S3: PUT image
-  S3->>ING: ObjectCreated event
+  S3->>ING: ObjectCreated on listings/ prefix
   ING->>S3: GetObject (validate size/type)
   ING->>RK: DetectLabels + DetectModerationLabels (parallel)
   alt moderation >= threshold
@@ -188,7 +188,7 @@ sequenceDiagram
 Details:
 
 - **Idempotency**: the handler keys on `imageId`; if the row is already `ready`/`rejected`, it returns immediately. S3 can deliver an event more than once.
-- **Event parsing**: `s3.object.key` is URL-encoded; decode and validate it matches `listings/{uuid}/{uuid}.{ext}`. Ignore anything else.
+- **Event filter**: configure `s3:ObjectCreated:*` with the `listings/` object key prefix on the media bucket. Decode the URL-encoded `s3.object.key` and validate it matches `listings/{uuid}/{uuid}.{ext}`.
 - **Rekognition calls** use `MaxLabels: 20`, `MinConfidence` from `REKOGNITION_MIN_CONFIDENCE` (default 75); moderation uses `MinConfidence: 60`.
 - **Transaction**: labels and status update happen in one DB transaction; the S3 delete happens before the commit for rejections (if the delete fails, the row stays `pending` and the DLQ retries).
 - **Failure handling**: retries via Lambda's async invocation (2 retries). After retries, the event goes to an SQS dead-letter queue. A `rejected` image still shows to its owner with `status: "rejected"` and a generic reason.
@@ -214,7 +214,8 @@ The query returns listing summaries plus a `nextCursor`. See [DATABASE.md](DATAB
 
 | Variable | Required | Default |
 | --- | --- | --- |
-| `DB_HOST`, `DB_NAME`, `DB_USER` | yes | — |
+| `DB_HOST`, `DB_NAME` | yes | — |
+| `DB_USER` | local or RDS Proxy | — |
 | `MEDIA_BUCKET` | yes | — |
 | `AUTH_JWT_SECRET_ARN` | prod | — |
 | `AUTH_JWT_SECRET` | local only | — |
@@ -232,7 +233,7 @@ The query returns listing summaries plus a `nextCursor`. See [DATABASE.md](DATAB
 | `MAX_IMAGES_PER_LISTING` | no | `30` |
 | `MAX_IMAGE_BYTES` | no | `15728640` |
 
-No static secrets in env for deployed environments. RDS uses IAM auth; the JWT signing key is loaded from Secrets Manager through its ARN.
+Deployed Lambdas use IAM authentication through RDS Proxy or read credentials from Secrets Manager for direct private RDS. Load the JWT signing key from Secrets Manager through its ARN. AWS session credentials are for local tooling, including Docker Compose. See [Learner Lab setup](DEPLOYMENT.md#aws-learner-lab).
 
 ## Logging and tracing
 
@@ -252,7 +253,9 @@ No static secrets in env for deployed environments. RDS uses IAM auth; the JWT s
 
 ## Local development
 
-`local.ts` serves the same Hono app over HTTP on `:3001` and wires the same modules. It uses the Docker Postgres and a local filesystem adapter for S3 unless `USE_LOCALSTACK=true`. Auth works without emulation: set `AUTH_JWT_SECRET` in `.env`, and `pnpm db:seed` creates an admin account and prints its credentials. The ingester can be exercised by pointing a LocalStack S3 bucket at the handler.
+The current `npm run dev` in `backend/` serves the Express health endpoint on `:3001`. Docker Compose also starts PostgreSQL with PostGIS and initializes the schema.
+
+The planned `local.ts` entry point will serve the Hono app and wire the same modules as the Lambda handler. The design uses Docker PostgreSQL, a local S3 adapter or LocalStack, and a local `AUTH_JWT_SECRET`.
 
 ## Testing hooks
 
