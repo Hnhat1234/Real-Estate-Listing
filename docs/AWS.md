@@ -1,16 +1,10 @@
 # AWS Architecture
 
-How the portal is deployed on AWS. All resources are defined in `aws/` (AWS CDK v2, TypeScript).
+This document describes the planned AWS architecture and CDK stacks. See [deployment status](DEPLOYMENT.md#current-status) for the resources previously updated by GitHub Actions.
 
 ## Accounts and regions
 
-| Environment | Account | Region | Purpose |
-| --- | --- | --- | --- |
-| `dev` | AWS account *(assumption: separate)* | `ap-southeast-2` | Daily development, auto-deploy on merge |
-| `staging` | AWS account *(assumption: separate)* | `ap-southeast-2` | Pre-prod validation, prod-like data volume |
-| `prod` | AWS account *(assumption: separate)* | `ap-southeast-2` | Customer traffic |
-
-A single account with stack-name prefixes is a cheaper alternative if account separation is not available. Region is a CDK context value, not hardcoded.
+Deploy the course project to AWS Learner Lab. Use `us-east-1` by default or `us-west-2` if needed, and keep regional resources in the same selected region. The GitHub repository variable `AWS_REGION` overrides the workflows' default. CloudFront is a global service. Reuse the provided `LabRole` for Lambda and `LabInstanceProfile` if EC2 is used. Tag project resources with `Project` and `Owner`.
 
 ## Network
 
@@ -41,7 +35,7 @@ flowchart TB
 - Two AZs, one public and one private subnet per AZ. RDS subnet group spans both private subnets.
 - Lambda functions run in the private subnets; they reach AWS APIs through **VPC interface endpoints** where available (S3 gateway endpoint, Secrets Manager, SSM, CloudWatch Logs) and through the **NAT Gateway** for everything else (Rekognition, SES).
 - The **authorizer Lambda runs outside the VPC**: it only verifies a JWT and reads the signing secret, so it needs no database access and avoids VPC cold-start cost.
-- RDS is not publicly accessible. Security group ingress only from the Lambda security group on 5432.
+- RDS is private. With RDS Proxy, allow TCP 5432 from the Lambda security group to the proxy security group, and from the proxy security group to the database security group. If the lab cannot provision RDS Proxy, connect Lambda to the private RDS instance endpoint using credentials read from Secrets Manager. Allow TCP 5432 from the Lambda security group to the database security group for that path.
 - One NAT Gateway in dev is acceptable; use one per AZ in prod if availability matters.
 
 ## Services
@@ -54,11 +48,11 @@ flowchart TB
 | **API Gateway** | HTTP API, stage `v1`, Lambda authorizer, per-route throttling | CORS restricted to the site origin |
 | **Lambda — authorizer** | Node.js `nodejs22.x`, 256 MB, 2 s timeout, result cache 300 s | Verifies HS256 JWTs outside the VPC |
 | **Lambda — API** | Node.js `nodejs22.x`, 512 MB, 10 s timeout, esbuild bundle | Handles all REST routes including `/auth/*` |
-| **Lambda — ingester** | Node.js `nodejs22.x`, 1024 MB, 60 s timeout, triggered by `s3:ObjectCreated:*` on `media/uploads/` | Rekognition + DB writes |
+| **Lambda — ingester** | Node.js `nodejs22.x`, 1024 MB, 60 s timeout. Trigger on `s3:ObjectCreated:*` in the media bucket with object key prefix `listings/` | Keep the bucket and function in the same region |
 | **Rekognition** | `DetectLabels` (MaxLabels 20, MinConfidence from env), `DetectModerationLabels` (MinConfidence 60) | Called by the ingester only |
 | **RDS** | PostgreSQL 16, `db.t4g.micro` dev / `db.t4g.medium` prod, Multi-AZ in prod, 7-day PITR | `postgis`, `pg_trgm` extensions |
-| **RDS Proxy** | IAM auth, 2 connections per Lambda concurrency target | Prevents connection exhaustion |
-| **Secrets Manager** | RDS credentials (rotated by RDS) and the JWT signing key | Read by RDS Proxy and the Lambdas; never in env vars |
+| **RDS Proxy** | IAM auth, 2 connections per Lambda concurrency target | Use if the lab supports the service and provides a compatible IAM role |
+| **Secrets Manager** | Database credentials and the JWT signing key | RDS Proxy reads the database secret for the proxy path. Lambdas read it at runtime for direct RDS. |
 | **SES** | *(optional)* Verified domain identity for reset/verification emails | If unset, tokens are logged locally only in `dev` |
 | **CloudWatch** | Log groups per Lambda (30-day retention), alarms, dashboard | JSON structured logs |
 | **X-Ray** | Active tracing on all Lambdas and API Gateway | Sampled in prod |
@@ -94,7 +88,7 @@ Stack dependencies: `NetworkStack` → `DataStack` → `ApiStack`; `AuthStack` a
 1. Browser calls `POST /listings/{id}/images` with file metadata.
 2. API Lambda validates ownership and MIME type, writes a `pending` `listing_images` row, and returns a presigned `PUT` URL (5-minute expiry, key `listings/{listingId}/{imageId}.{ext}`).
 3. Browser uploads directly to S3.
-4. S3 emits `ObjectCreated` to the ingester Lambda.
+4. The media bucket sends `s3:ObjectCreated:*` notifications to the ingester Lambda for object keys starting with `listings/`.
 5. Ingester calls `DetectLabels` and `DetectModerationLabels`.
 6. If moderation confidence ≥ `MODERATION_BLOCK_THRESHOLD`, the image is marked `rejected`, the object is deleted, and the listing is flagged for review. Otherwise labels are written to `image_labels` and the image becomes `ready`.
 7. The frontend polls `GET /listings/{id}` (or refreshes) to see labels.
@@ -107,11 +101,13 @@ Stack dependencies: `NetworkStack` → `DataStack` → `ApiStack`; `AuthStack` a
 
 ## IAM
 
+For Learner Lab, use the supplied roles and verify their permissions before deploying. The table lists permissions needed by the proposed architecture. RDS Proxy needs a role that the RDS service can assume and that can access its database secret. Use the direct private RDS connection if the lab does not provide a compatible role. GitHub OIDC requires a preconfigured deploy role.
+
 | Role | Permissions |
 | --- | --- |
 | Authorizer Lambda | `secretsmanager:GetSecretValue` for the JWT signing secret, logs scoped to its log group, `xray:PutTraceSegments` |
-| API Lambda | `s3:PutObject` on `media/listings/*` (presign), `s3:GetObject` on media, Secrets Manager read for the proxy and JWT secret, `ses:SendEmail` on the verified identity (if enabled), logs, X-Ray |
-| Ingester Lambda | `s3:GetObject`, `s3:DeleteObject` on media, `rekognition:DetectLabels`, `rekognition:DetectModerationLabels`, Secrets Manager read, logs, X-Ray |
+| API Lambda | `s3:PutObject` on `media/listings/*` (presign), `s3:GetObject` on media, IAM database authentication via the proxy or `secretsmanager:GetSecretValue` for direct RDS, Secrets Manager read for the JWT secret, `ses:SendEmail` on the verified identity (if enabled), logs, X-Ray |
+| Ingester Lambda | `s3:GetObject`, `s3:DeleteObject` on media, `rekognition:DetectLabels`, `rekognition:DetectModerationLabels`, IAM database authentication via the proxy or `secretsmanager:GetSecretValue` for direct RDS, logs, X-Ray |
 | GitHub Actions | OIDC trust to a deploy role: `cloudformation:*`, `s3:*` on CDK staging bucket, `iam:PassRole` limited to CDK roles |
 | CloudFront | OAC read on the web bucket only |
 

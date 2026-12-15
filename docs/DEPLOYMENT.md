@@ -1,8 +1,19 @@
 # Deployment and Operations
 
-How the portal is built, deployed, and operated. Infrastructure is defined in `aws/` with AWS CDK v2.
+## Current status
 
-## Environments
+The current workflows build and test the frontend and backend. With an existing `AWS_DEPLOY_ROLE_ARN`, deploy jobs update the API Lambda and HTTP API or sync the static Next.js export to its web bucket. GitHub Actions previously completed both the [backend deploy](https://github.com/Hnhat1234/Real-Estate-Listing/actions/runs/48720366042) and the [web deploy](https://github.com/Hnhat1234/Real-Estate-Listing/actions/runs/48720366102) in `ap-southeast-2`. The course deployment in Learner Lab is unverified. VPC, RDS, the media bucket and its ingestion pipeline, and the full CDK release pipeline are planned.
+
+## AWS Learner Lab
+
+1. Start the lab session and choose `us-east-1` (default) or `us-west-2`. Use the same region for the web and media buckets, API Gateway, Lambda, Rekognition, and RDS. CloudFront is global. If using GitHub Actions, set the repository variable `AWS_REGION` to the lab region under **Settings → Secrets and variables → Actions → Variables**. The repository value takes precedence over the `us-east-1` default in both workflows.
+2. Use the console or load the lab's temporary `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, and `AWS_SESSION_TOKEN` into your local terminal. Set `AWS_REGION` and check the active account with `aws sts get-caller-identity`. For local Docker Compose, export these values in the terminal or use the Git-ignored `.env` based on `.env.example`. Compose forwards all three credential variables to `backend`. Use the supplied `LabRole` for Lambda. Tag lab resources with `Project` and `Owner`.
+3. After creating the media bucket and the image Lambda in that region, configure an S3 event notification for `s3:ObjectCreated:*` with prefix `listings/`. The Lambda needs permission to receive events from that bucket. Upload a test image with a presigned PUT URL and verify that the function runs and saves the status and labels.
+4. Use RDS Proxy with IAM authentication if the lab supports it and provides a compatible IAM role. If the lab cannot provision the proxy, connect the Lambdas to the private RDS instance endpoint and read the database credentials from Secrets Manager at runtime.
+
+Use temporary lab credentials locally if a preconfigured OIDC role is unavailable. The CDK and OIDC setup below is for accounts that permit creating those IAM resources. Learner Lab uses the supplied lab roles.
+
+## Planned release environments
 
 | Environment | Account | Trigger | Approval |
 | --- | --- | --- | --- |
@@ -10,13 +21,13 @@ How the portal is built, deployed, and operated. Infrastructure is defined in `a
 | `staging` | staging account *(assumption: separate)* | Tag `rc-*` | none |
 | `prod` | prod account *(assumption: separate)* | Tag `v*` | manual, 1 reviewer |
 
-Region: `ap-southeast-1` *(assumption)*. Environment name is a CDK context value: `--context env=prod`.
+Region is selected with `AWS_REGION`, defaulting to `us-east-1`. Environment name is a CDK context value: `--context env=prod`.
 
-## One-time setup
+## One-time setup for a CDK-enabled account
 
 1. CDK bootstrap in each account/region:
    ```bash
-   npx cdk bootstrap aws://$ACCOUNT/ap-southeast-1
+   npx cdk bootstrap "aws://$ACCOUNT/${AWS_REGION:-us-east-1}"
    ```
 2. Create the GitHub OIDC provider and a deploy role trusted by this repository:
    - `sts:AssumeRoleWithWebIdentity` scoped to `repo:ORG/REPO:ref:refs/heads/main` and tags.
@@ -72,8 +83,8 @@ Rollback: redeploy the previous tag. CDK rolls back stack updates on failure. Da
 
 | Value | Source |
 | --- | --- |
-| Database endpoint | RDS Proxy output → Lambda env |
-| DB credentials | IAM auth (signed token); no static secret |
+| Database endpoint | RDS Proxy endpoint, or private RDS instance endpoint if the lab has no proxy |
+| DB credentials | IAM auth for the proxy path, or database credentials read from Secrets Manager for direct RDS |
 | Media/web bucket names | `StorageStack` outputs |
 | JWT signing secret | `AuthStack` → Secrets Manager; the ARN is passed as `AUTH_JWT_SECRET_ARN` |
 | JWT issuer/audience | Non-secret CDK context → Lambda env |
@@ -81,7 +92,7 @@ Rollback: redeploy the previous tag. CDK rolls back stack updates on failure. Da
 | Rekognition thresholds | SSM Parameter Store, read at deploy and injected as env |
 | Domain/cert | CDK context (`domainName`, `certificateArn`) |
 
-Never put secrets in CDK context or `cdk.json`. Use SSM SecureString for anything that must be a secret.
+Store database and JWT credentials in Secrets Manager. Pass secret ARNs to deployed Lambdas and keep secret values out of CDK context, `cdk.json`, and Lambda environment variables.
 
 ## Frontend deployment
 
@@ -120,7 +131,7 @@ Logs: JSON, 30-day retention in dev, 90 days in prod (export to S3 if longer is 
 | Uploads stuck `pending` | S3 event notification, DLQ depth, IAM on ingester | Replay DLQ messages; confirm bucket notification exists |
 | Images wrongly `rejected` | Moderation threshold, Rekognition response | Lower threshold, re-run ingester for the image, manual admin override |
 | Slow search | `pg_stat_statements`, missing index, large radius | Confirm GIST index is used (`EXPLAIN`), cap radius, analyze table |
-| DB connections exhausted | Proxy metrics, pool size | Reduce Lambda concurrency, confirm every function uses the proxy |
+| DB connections exhausted | RDS connections, Lambda pool size, proxy metrics if used | Reduce Lambda concurrency and confirm the functions use the configured database endpoint |
 | Cost spike | Cost Explorer by service | Check Rekognition call volume and NAT data processing |
 
 ## Release checklist
@@ -136,4 +147,4 @@ Logs: JSON, 30-day retention in dev, 90 days in prod (export to S3 if longer is 
 
 ## Tagging
 
-All resources are tagged `Project=real-estate-portal`, `Environment=<env>`, `Owner=<team>`, `ManagedBy=cdk`. Cost allocation reports use `Project` and `Environment`.
+Tag Learner Lab resources with `Project=real-estate-portal` and `Owner=<team>`. The planned CDK stacks also set `Environment=<env>` and `ManagedBy=cdk`.

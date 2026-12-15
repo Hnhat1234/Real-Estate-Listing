@@ -1,8 +1,6 @@
 # Real Estate Listing Portal
 
-## Features
-
-Main features:
+## Planned Features
 
 - Create, edit, publish, and archive property listings.
 - Upload photos with presigned S3 URLs (browser-to-S3, no proxy through the API).
@@ -22,13 +20,13 @@ Main features:
 | API | Amazon API Gateway (HTTP API) | Lambda authorizer validating self-issued JWTs |
 | Auth | Custom JWT (HS256) + opaque refresh tokens | scrypt password hashing; no managed identity provider |
 | AI/ML | Amazon Rekognition | `DetectLabels` + `DetectModerationLabels` |
-| Database | Amazon RDS for PostgreSQL 16 + PostGIS | Accessed through RDS Proxy |
+| Database | Amazon RDS for PostgreSQL 16 + PostGIS | RDS Proxy if available in the lab |
 | Storage | Amazon S3 | Media bucket, private, presigned access |
-| Infrastructure | AWS CDK v2 (TypeScript) | All resources defined in `aws/` |
+| Infrastructure | AWS CDK v2 (TypeScript) | Planned infrastructure as code |
 | CI/CD | GitHub Actions + OIDC | No long-lived AWS keys |
 | Observability | CloudWatch + AWS X-Ray | Structured JSON logs |
 
-## Architecture
+## Planned Architecture
 
 ```mermaid
 flowchart LR
@@ -40,21 +38,21 @@ flowchart LR
   APIGW --> L[Lambda: API]
   L --> P[(RDS Proxy)]
   P --> DB[(RDS PostgreSQL/PostGIS)]
-  L -->|presigned URL| S3M[(S3: media)]
-  U -->|PUT presigned| S3M
-  S3M -->|ObjectCreated| LI[Lambda: image ingester]
+  L -.->|returns presigned URL via API Gateway| U
+  U -->|PUT presigned| S3M[(S3: media)]
+  S3M -->|ObjectCreated on listings/| LI[Lambda: image ingester]
   LI --> R[Rekognition]
   LI --> P
 ```
 
-Two write paths exist for photos: the browser uploads directly to S3, and an S3 event triggers the ingester Lambda to run Rekognition and persist labels. See [docs/AWS.md](docs/AWS.md).
+The browser uploads photos directly to S3. An `ObjectCreated` event for the `listings/` key prefix triggers the ingester Lambda to run Rekognition and save the results. If Learner Lab cannot provision RDS Proxy, the Lambdas connect to the private RDS instance endpoint and read database credentials from Secrets Manager. See [docs/AWS.md](docs/AWS.md).
 
 ## Directory Structure
 
 ```
 .github/      CI/CD workflows
-aws/          AWS CDK app (stacks, constructs, config)
-database/     SQL schema, migrations, seeds
+aws/          Placeholder for the planned AWS CDK app
+database/     Initial PostgreSQL and PostGIS schema
 backend/      Node.js Lambda service
 frontend/     Next.js app (static build for S3)
 docs/         Architecture, design, and operational documentation
@@ -68,7 +66,7 @@ Prerequisites:
 - Node.js 20.9+ and pnpm 9+
 - Docker (local PostgreSQL + PostGIS)
 - AWS CLI v2 and AWS CDK v2
-- An AWS account with permissions to create the stacks in `aws/`
+- An AWS Learner Lab account for the course deployment
 
 ## Configuration
 
@@ -78,7 +76,7 @@ Environment variables:
 | --- | --- | --- |
 | `NEXT_PUBLIC_API_URL` | frontend | API Gateway base URL |
 | `NEXT_PUBLIC_MAP_TILE_URL` | frontend | Map tile source |
-| `DB_HOST` / `DB_NAME` / `DB_USER` | backend | RDS Proxy endpoint and IAM-auth user; local override |
+| `DB_HOST` / `DB_NAME` / `DB_USER` | backend | Local PostgreSQL or the planned RDS Proxy IAM connection. For direct private RDS, use the instance endpoint and load the DB user and password from Secrets Manager. |
 | `MEDIA_BUCKET` | backend | Media bucket name |
 | `AUTH_JWT_SECRET` | backend | Local-only signing key; deployed value comes from Secrets Manager |
 | `AUTH_JWT_SECRET_ARN` | backend | Secrets Manager ARN of the HS256 signing key |
@@ -91,26 +89,13 @@ Environment variables:
 
 ## Testing
 
-```bash
-pnpm lint
-pnpm typecheck
-pnpm test                # unit tests
-pnpm test:integration    # handlers against local Postgres + LocalStack
-pnpm test:e2e            # Playwright against a built frontend
-```
+After installing dependencies, run `npm run build` and `npm test` in `backend/` for syntax checks and the Lambda health test. In `frontend/main/`, run `pnpm build`, `pnpm lint`, and `pnpm exec tsc --noEmit` to check the static site.
 
-Strategy and tooling are in [docs/TESTING.md](docs/TESTING.md).
+The planned integration and end-to-end tests are described in [docs/TESTING.md](docs/TESTING.md).
 
 ## Deployment
 
-Environments: `dev`, `staging`, `prod`, each in its own AWS account *(assumption)* and region `ap-southeast-1` *(assumption)*. Deploys run through GitHub Actions using OIDC:
-
-```bash
-pnpm cdk synth
-pnpm cdk deploy --all --context env=dev
-```
-
-Stack layout, pipeline stages, migrations, and rollback are in [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
+The course deployment defaults to `us-east-1`. Set `AWS_REGION` to `us-west-2` if using that region for all regional resources. Both GitHub Actions workflows give the repository variable `AWS_REGION` precedence over their `us-east-1` default. Use the provided `LabRole` for Lambda. See [deployment notes](docs/DEPLOYMENT.md#aws-learner-lab) for temporary credentials and the S3 photo trigger.
 
 ## Documentation
 
@@ -125,12 +110,12 @@ Stack layout, pipeline stages, migrations, and rollback are in [docs/DEPLOYMENT.
 
 ## Status
 
-Specification phase. The codebase is not implemented yet; this README and `docs/` describe the intended design. Items marked *(assumption)* are proposed defaults that need confirmation before implementation.
+The repo has an Express Lambda handler serving `GET /health`, a Next.js starter that exports a static site, and a PostgreSQL/PostGIS schema for Docker Compose. GitHub Actions previously updated Lambda and API Gateway and synced the static site to S3 in `ap-southeast-2`. The Learner Lab deployment is unverified. Application features and CDK stacks are still planned. See [deployment status](docs/DEPLOYMENT.md#current-status).
 
 ## Contributing
 
 - Keep changes scoped and typed; no `any` without justification.
-- Run `pnpm lint && pnpm typecheck && pnpm test` before opening a PR.
+- Run the checks under [Testing](#testing) before opening a PR.
 - Update the relevant `docs/` file when a design decision changes.
 
 ## License
