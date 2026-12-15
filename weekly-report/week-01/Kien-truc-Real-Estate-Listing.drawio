@@ -14,9 +14,6 @@
         <mxCell id="aws-title" parent="1" vertex="1" style="html=1;whiteSpace=wrap;fontFamily=Helvetica;fontColor=#111111;text;strokeColor=none;fillColor=none;spacing=0;verticalAlign=middle;align=left;fontSize=24;fontStyle=1;" value="AWS Cloud" connectable="0">
           <mxGeometry x="264" y="35" width="420" height="32" as="geometry" />
         </mxCell>
-        <mxCell id="lab" parent="1" vertex="1" style="html=1;whiteSpace=wrap;fontFamily=Helvetica;fontColor=#111111;text;strokeColor=none;fillColor=none;spacing=0;verticalAlign=middle;align=right;fontSize=16;fontColor=#374151;" value="Learner Lab · mặc định us-east-1" connectable="0">
-          <mxGeometry x="970" y="35" width="332" height="32" as="geometry" />
-        </mxCell>
         <mxCell id="client" parent="1" vertex="1" style="rounded=1;arcSize=12;fillColor=#111111;strokeColor=none;html=1;fontFamily=Helvetica;fontSize=19;fontColor=#FFFFFF;" value="Trình duyệt">
           <mxGeometry x="18" y="243" width="148" height="66" as="geometry" />
         </mxCell>
