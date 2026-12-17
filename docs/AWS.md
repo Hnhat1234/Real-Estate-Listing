@@ -14,35 +14,12 @@ A single account with stack-name prefixes is a cheaper alternative if account se
 
 ## Network
 
-```mermaid
-flowchart TB
-  subgraph VPC["VPC 10.0.0.0/16"]
-    subgraph AZ1["AZ a"]
-      PUB1[Public subnet 10.0.0.0/24]
-      PRIV1[Private subnet 10.0.10.0/24]
-    end
-    subgraph AZ2["AZ b"]
-      PUB2[Public subnet 10.0.1.0/24]
-      PRIV2[Private subnet 10.0.11.0/24]
-    end
-    NAT[NAT Gateway]
-    ENDP[VPC endpoints: S3, Secrets Manager, SSM, CloudWatch Logs]
-    LAM[Lambda: API + ingester]
-    RDS[(RDS PostgreSQL 16 + PostGIS)]
-    PROXY[RDS Proxy]
-  end
-  PUB1 --> NAT
-  NAT --> IGW[Internet Gateway]
-  LAM --> PRIV1
-  LAM --> PROXY
-  PROXY --> RDS
-```
+![alt text](diagram.png)
 
 - Two AZs, one public and one private subnet per AZ. RDS subnet group spans both private subnets.
-- Lambda functions run in the private subnets; they reach AWS APIs through **VPC interface endpoints** where available (S3 gateway endpoint, Secrets Manager, SSM, CloudWatch Logs) and through the **NAT Gateway** for everything else (Rekognition, SES).
-- The **authorizer Lambda runs outside the VPC**: it only verifies a JWT and reads the signing secret, so it needs no database access and avoids VPC cold-start cost.
 - RDS is not publicly accessible. Security group ingress only from the Lambda security group on 5432.
-- One NAT Gateway in dev is acceptable; use one per AZ in prod if availability matters.
+- Two Lambda function: One Lambda inside VPC for RDS and one outside VPC for Rekognition.
+- CloudFront for serving S3 and interact with API Gateway.
 
 ## Services
 
