@@ -300,7 +300,7 @@ Partial update; only fields present are changed. `status` cannot be set directly
 ```json
 {
   "imageId": "0192f3a4-5b6c-7d8e-9f01-23456789abce",
-  "uploadUrl": "https://media-bucket.s3.ap-southeast-1.amazonaws.com/listings/...?X-Amz-Signature=...",
+  "uploadUrl": "https://media-bucket.s3.us-east-1.amazonaws.com/listings/...?X-Amz-Signature=...",
   "method": "PUT",
   "headers": { "Content-Type": "image/jpeg" },
   "expiresAt": "2026-12-10T09:35:00Z"
