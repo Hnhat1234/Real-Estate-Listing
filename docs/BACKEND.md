@@ -253,7 +253,7 @@ Deployed Lambdas use IAM authentication through RDS Proxy or read credentials fr
 
 ## Local development
 
-The current `npm run dev` in `backend/` serves the Express health endpoint on `:3001`. Docker Compose also starts PostgreSQL with PostGIS and initializes the schema.
+The current `npm run dev` in `backend/` serves the Express health endpoint on `:3001`. Docker Compose also starts PostgreSQL with PostGIS and initializes the schema. For a local database, run `npm run db:migrate` from `backend/` to apply `database/schema.sql` and pending files in `database/migrations/` (`npm run db:status` shows the state); Docker Compose runs this before starting the server.
 
 The planned `local.ts` entry point will serve the Hono app and wire the same modules as the Lambda handler. The design uses Docker PostgreSQL, a local S3 adapter or LocalStack, and a local `AUTH_JWT_SECRET`.
 

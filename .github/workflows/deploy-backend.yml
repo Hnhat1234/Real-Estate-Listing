@@ -6,6 +6,7 @@ on:
     paths:
       - "docs/API.md"
       - "backend/**"
+      - "database/**"
       - "scripts/**"
       - ".github/workflows/deploy-backend.yml"
   workflow_dispatch:

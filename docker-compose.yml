@@ -19,7 +19,7 @@ services:
   backend:
     image: node:22-alpine
     working_dir: /app
-    command: sh -c "npm install --no-audit --no-fund && npm run dev"
+    command: sh -c "npm install --no-audit --no-fund && npm run db:migrate && npm run dev"
     environment:
       NODE_ENV: development
       PORT: 3001
@@ -42,6 +42,7 @@ services:
     volumes:
       - ./backend:/app
       - /app/node_modules
+      - ./database:/database:ro
     depends_on:
       db:
         condition: service_healthy

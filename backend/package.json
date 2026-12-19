@@ -5,6 +5,9 @@
   "scripts": {
     "start": "node app.js",
     "dev": "node --watch app.js",
+    "db:init": "node src/db/migrate.js init",
+    "db:migrate": "node src/db/migrate.js migrate",
+    "db:status": "node src/db/migrate.js status",
     "build": "node --check app.js && node --check lambda.js && for f in $(find src -name '*.js'); do node --check \"$f\"; done",
     "test": "node --test"
   },

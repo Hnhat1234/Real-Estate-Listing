@@ -13,6 +13,7 @@ LAMBDA_ALIAS="${LAMBDA_ALIAS:-}"
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BACKEND_DIR="${ROOT_DIR}/backend"
+DATABASE_DIR="${ROOT_DIR}/database"
 BUILD_DIR="${ROOT_DIR}/.build/lambda"
 ZIP_PATH="${ROOT_DIR}/.build/backend.zip"
 
@@ -25,6 +26,10 @@ rsync -a \
   --exclude '.commandcode' \
   --exclude '.git' \
   "${BACKEND_DIR}/" "${BUILD_DIR}/"
+
+rsync -a \
+  --exclude '.git' \
+  "${DATABASE_DIR}/" "${BUILD_DIR}/database/"
 
 (
   cd "$BUILD_DIR"

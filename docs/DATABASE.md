@@ -362,12 +362,17 @@ For `distance` sort, the cursor carries `distance_m` rounded to 3 decimals plus 
 
 ## Migrations
 
-- Tool: `drizzle-kit`. Schema in `database/schema/*.ts`; generated SQL in `database/migrations/*.sql`; snapshots committed.
+- Baseline: `database/schema.sql` is the initial schema. The backend runner records it in `schema_migrations` as `0000_schema.sql`.
+- Forward migrations live in `database/migrations/` as `NNNN_description.sql` and run in filename order. Never edit `schema.sql` or an applied migration; the runner checks SHA-256 checksums and fails on a mismatch. Add a new file instead.
+- Runner: `backend/src/db/migrate.js` (plain Node + `pg`, no extra dependencies). It takes `pg_advisory_lock(4921)`, runs each file in a transaction, and stores name, checksum, and `applied_at` in `schema_migrations`. Files that manage their own `BEGIN`/`COMMIT`, or start with `-- migrate:no-transaction` (for `CREATE INDEX CONCURRENTLY`), run without the wrapper transaction.
+- Commands from `backend/`:
+  - `npm run db:migrate` or `npm run db:init` — apply the baseline and any pending migrations; safe to re-run. If a database already has the schema (for example initialized by Docker's `schema.sql` mount), the baseline is adopted instead of re-run.
+  - `npm run db:status` — show applied, pending, and modified migrations.
 - **Forward-only in shared environments.** No down migrations in `staging`/`prod`; fix forward.
 - Use expand/contract for breaking changes: add nullable column → backfill → switch reads → drop old column in a later release.
-- Applied by a dedicated `MigrateLambda` (same VPC and security group as the API Lambda) invoked from CI after `cdk deploy`, guarded by `pg_advisory_lock(4921)` so concurrent runs are safe.
-- Local: `pnpm db:migrate` runs the same SQL against the Docker Postgres.
-- Every migration must be reviewed for lock duration; `CREATE INDEX CONCURRENTLY` for large tables (run outside a transaction, which drizzle supports via a separate migration file).
+- Applied by a dedicated `MigrateLambda` (same VPC and security group as the API Lambda) invoked from CI after `cdk deploy`, reusing the same runner so it shares the `pg_advisory_lock(4921)` guard.
+- Local: `npm run db:migrate` runs the same SQL against the Docker Postgres; Docker Compose runs it before starting the backend.
+- Every migration must be reviewed for lock duration; `CREATE INDEX CONCURRENTLY` for large tables (run outside a transaction with a file marked `-- migrate:no-transaction`).
 
 ## Connection handling
 
