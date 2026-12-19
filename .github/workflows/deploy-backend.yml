@@ -31,6 +31,7 @@ env:
   API_STAGE: ${{ vars.API_STAGE || 'v1' }}
   LAMBDA_FUNCTION_NAME: ${{ vars.LAMBDA_FUNCTION_NAME || 'real-estate-listing-dev-database' }}
   LAMBDA_ALIAS: ${{ vars.LAMBDA_ALIAS }}
+  MIGRATE_LAMBDA_FUNCTION_NAME: ${{ vars.MIGRATE_LAMBDA_FUNCTION_NAME || 'real-estate-listing-dev-migrate' }}
   CORS_ALLOW_ORIGIN: ${{ vars.CORS_ALLOW_ORIGIN }}
 
 jobs:
@@ -76,6 +77,26 @@ jobs:
         env:
           LAMBDA_ROLE_ARN: ${{ vars.LAMBDA_ROLE_ARN }}
         run: bash scripts/deploy-lambda.sh
+
+      - name: Deploy Migrate Lambda
+        env:
+          LAMBDA_FUNCTION_NAME: ${{ env.MIGRATE_LAMBDA_FUNCTION_NAME }}
+          LAMBDA_ROLE_ARN: ${{ vars.LAMBDA_ROLE_ARN }}
+          LAMBDA_HANDLER: migrate.handler
+          LAMBDA_TIMEOUT: 60
+          LAMBDA_ALIAS: ""
+          LAMBDA_INCLUDE: "migrate.js src/db src/lib"
+        run: bash scripts/deploy-lambda.sh
+
+      - name: Run database migrations
+        run: |
+          aws lambda invoke \
+            --function-name "${MIGRATE_LAMBDA_FUNCTION_NAME}" \
+            --payload '{"action":"migrate"}' \
+            --cli-binary-format raw-in-base64-out \
+            /tmp/migrate-out.json
+          cat /tmp/migrate-out.json
+          jq -e '.ok == true' /tmp/migrate-out.json >/dev/null
 
       - name: Sync API Gateway
         run: bash scripts/api-gateway.sh apply

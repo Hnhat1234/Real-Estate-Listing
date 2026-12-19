@@ -370,7 +370,7 @@ For `distance` sort, the cursor carries `distance_m` rounded to 3 decimals plus 
   - `npm run db:status` — show applied, pending, and modified migrations.
 - **Forward-only in shared environments.** No down migrations in `staging`/`prod`; fix forward.
 - Use expand/contract for breaking changes: add nullable column → backfill → switch reads → drop old column in a later release.
-- Applied by a dedicated `MigrateLambda` (same VPC and security group as the API Lambda) invoked from CI after `cdk deploy`, reusing the same runner so it shares the `pg_advisory_lock(4921)` guard.
+- Applied by a dedicated MigrateLambda (`backend/migrate.js`, handler `migrate.handler`) invoked from CI after deploy via `aws lambda invoke`; it calls the same runner, so it shares the `pg_advisory_lock(4921)` guard. The backend workflow deploys and invokes it automatically.
 - Local: `npm run db:migrate` runs the same SQL against the Docker Postgres; Docker Compose runs it before starting the backend.
 - Every migration must be reviewed for lock duration; `CREATE INDEX CONCURRENTLY` for large tables (run outside a transaction with a file marked `-- migrate:no-transaction`).
 

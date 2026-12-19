@@ -9,6 +9,7 @@ const {
   loadMigrations,
   executeMigrationSql,
 } = require('../src/db/migrate');
+const { handler, parsePayload, resolveAction } = require('../migrate');
 
 function makeFixture(t, files) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'db-migrations-'));
@@ -83,4 +84,13 @@ test('executeMigrationSql leaves self-transactional and no-transaction SQL unwra
     'BEGIN; CREATE TABLE a (id int); COMMIT;',
     '-- migrate:no-transaction\nCREATE INDEX CONCURRENTLY i ON a (id);',
   ]);
+});
+
+test('migrate Lambda handler parses actions and rejects unknown actions', async () => {
+  assert.deepEqual(parsePayload('{"direction":"up"}'), { direction: 'up' });
+  assert.equal(resolveAction({ direction: 'up' }), 'migrate');
+  assert.equal(resolveAction({}), 'migrate');
+
+  const result = await handler({ action: 'unknown' });
+  assert.deepEqual(result, { ok: false, error: 'Unknown action: unknown' });
 });
