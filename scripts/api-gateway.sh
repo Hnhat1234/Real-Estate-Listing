@@ -123,22 +123,28 @@ else
   echo "Lambda '${LAMBDA_FUNCTION_NAME}' not found; skipping invoke permission." >&2
 fi
 
-if [[ "$API_STAGE" != '$default' ]]; then
-  stage="$(aws apigatewayv2 get-stages \
+stage="$(aws apigatewayv2 get-stages \
+  --api-id "$api_id" \
+  --max-results 500 \
+  --query "Items[?StageName=='${API_STAGE}'].StageName | [0]" \
+  --output text)"
+[[ "$stage" == "None" ]] && stage=""
+
+if [[ -z "$stage" ]]; then
+  aws apigatewayv2 create-stage \
     --api-id "$api_id" \
-    --max-results 500 \
-    --query "Items[?StageName=='${API_STAGE}'].StageName | [0]" \
-    --output text)"
-  if [[ "$stage" == "None" || -z "$stage" ]]; then
-    aws apigatewayv2 create-stage \
-      --api-id "$api_id" \
-      --stage-name "$API_STAGE" \
-      --auto-deploy >/dev/null
-    echo "Created stage '${API_STAGE}'."
-  else
-    echo "Stage '${API_STAGE}' already exists."
-  fi
+    --stage-name "$API_STAGE" \
+    --auto-deploy >/dev/null
+  echo "Created stage '${API_STAGE}'."
+else
+  echo "Stage '${API_STAGE}' already exists."
 fi
+
+aws apigatewayv2 create-deployment \
+  --api-id "$api_id" \
+  --stage-name "$API_STAGE" \
+  --description "Deploy from scripts/api-gateway.sh" >/dev/null
+echo "Deployed API routes to stage '${API_STAGE}'."
 
 if [[ "$API_STAGE" == '$default' ]]; then
   echo "API endpoint: https://${api_id}.execute-api.${AWS_REGION}.amazonaws.com/"

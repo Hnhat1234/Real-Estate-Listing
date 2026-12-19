@@ -38,6 +38,13 @@ if aws lambda get-function --function-name "$LAMBDA_FUNCTION_NAME" >/dev/null 2>
     --function-name "$LAMBDA_FUNCTION_NAME" \
     --zip-file "fileb://${ZIP_PATH}" >/dev/null
   aws lambda wait function-updated --function-name "$LAMBDA_FUNCTION_NAME"
+  aws lambda update-function-configuration \
+    --function-name "$LAMBDA_FUNCTION_NAME" \
+    --runtime "$LAMBDA_RUNTIME" \
+    --handler "$LAMBDA_HANDLER" \
+    --memory-size "$LAMBDA_MEMORY_SIZE" \
+    --timeout "$LAMBDA_TIMEOUT" >/dev/null
+  aws lambda wait function-updated --function-name "$LAMBDA_FUNCTION_NAME"
   echo "Updated Lambda function '${LAMBDA_FUNCTION_NAME}'."
 else
   aws lambda create-function \

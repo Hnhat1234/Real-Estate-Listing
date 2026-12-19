@@ -24,7 +24,7 @@ app.use((req, res, next) => {
 
 app.use(express.json({ limit: '1mb' }));
 
-app.get('/health', (req, res) => {
+app.get(['/health', '/v1/health'], (req, res) => {
   res.json({ status: 'ok' });
 });
 

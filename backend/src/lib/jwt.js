@@ -1,5 +1,13 @@
-const { SignJWT, jwtVerify } = require('jose');
 const { getConfig } = require('./config');
+
+let josePromise;
+
+function loadJose() {
+  if (!josePromise) {
+    josePromise = import('jose');
+  }
+  return josePromise;
+}
 
 function getSigningKey() {
   const { jwt } = getConfig();
@@ -10,6 +18,7 @@ function getSigningKey() {
 }
 
 async function signAccessToken(user, sid) {
+  const { SignJWT } = await loadJose();
   const { jwt } = getConfig();
   const now = Math.floor(Date.now() / 1000);
   return new SignJWT({ role: user.role, sid, ver: user.token_version })
@@ -23,6 +32,7 @@ async function signAccessToken(user, sid) {
 }
 
 async function verifyAccessToken(token) {
+  const { jwtVerify } = await loadJose();
   const { jwt } = getConfig();
   const { payload } = await jwtVerify(token, getSigningKey(), {
     algorithms: ['HS256'],
