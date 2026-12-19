@@ -28,7 +28,7 @@ env:
   AWS_REGION: ${{ vars.AWS_REGION || 'us-east-1' }}
   API_NAME: ${{ vars.API_NAME || 'real-easte-listing-dev' }}
   API_STAGE: ${{ vars.API_STAGE || 'v1' }}
-  LAMBDA_FUNCTION_NAME: ${{ vars.LAMBDA_FUNCTION_NAME || 'real-estate-listing-dev' }}
+  LAMBDA_FUNCTION_NAME: ${{ vars.LAMBDA_FUNCTION_NAME || 'real-estate-listing-dev-database' }}
   LAMBDA_ALIAS: ${{ vars.LAMBDA_ALIAS }}
   CORS_ALLOW_ORIGIN: ${{ vars.CORS_ALLOW_ORIGIN }}
 

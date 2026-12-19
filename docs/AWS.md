@@ -12,7 +12,8 @@ Deploy the course project to AWS Learner Lab. Use `us-east-1` by default or `us-
 
 - Two AZs, one public and one private subnet per AZ. RDS subnet group spans both private subnets.
 - RDS is not publicly accessible. Security group ingress only from the Lambda security group on 5432.
-- Two Lambda function: One Lambda inside VPC for RDS and one outside VPC for Rekognition.
+- Three Lambda functions: the API and ingester Lambdas run inside the VPC for RDS access; the authorizer Lambda runs outside the VPC.
+- Private-subnet Lambdas reach AWS APIs through VPC endpoints: S3 gateway endpoint, plus interface endpoints for Secrets Manager, Rekognition, SES, and CloudWatch Logs. No NAT Gateway.
 - CloudFront for serving S3 and interact with API Gateway.
 
 ## Services
@@ -39,7 +40,7 @@ Deploy the course project to AWS Learner Lab. Use `us-east-1` by default or `us-
 
 | Stack | Resources |
 | --- | --- |
-| `NetworkStack` | VPC, subnets, NAT, endpoints, security groups |
+| `NetworkStack` | VPC, subnets, endpoints, security groups |
 | `DataStack` | RDS instance, subnet group, parameter group, RDS Proxy, DB secret |
 | `AuthStack` | JWT signing secret in Secrets Manager, optional SES domain identity and IAM policy |
 | `StorageStack` | Web bucket, media bucket, bucket policies, CORS, lifecycle rules |
@@ -104,9 +105,9 @@ No wildcard `Action: "*"` or `Resource: "*"` in application roles. Presigned URL
 
 ## Cost
 
-Fixed cost is dominated by RDS, RDS Proxy, and the NAT Gateway; usage cost comes from Lambda, S3, CloudFront, Rekognition, SES, and CloudWatch. At this scale, sizing and availability choices (single-AZ dev, Multi-AZ prod) matter more than request volume.
+Fixed cost is dominated by RDS and RDS Proxy; usage cost comes from Lambda, S3, CloudFront, Rekognition, SES, and CloudWatch. At this scale, sizing and availability choices (single-AZ dev, Multi-AZ prod) matter more than request volume.
 
-Estimate with the AWS pricing calculator before committing to a budget, and set an AWS Budgets alarm. Production costs more than dev because of Multi-AZ RDS, a second NAT Gateway, and higher traffic.
+Estimate with the AWS pricing calculator before committing to a budget, and set an AWS Budgets alarm. Production costs more than dev because of Multi-AZ RDS, higher traffic, and VPC interface endpoints.
 
 ## Backup and recovery
 

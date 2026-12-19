@@ -1,5 +1,6 @@
 const crypto = require('node:crypto');
 const express = require('express');
+const authRoutes = require('./src/modules/auth/routes');
 
 const app = express();
 
@@ -9,11 +10,26 @@ app.use((req, res, next) => {
   next();
 });
 
+app.use((req, res, next) => {
+  res.setHeader('Access-Control-Allow-Origin', process.env.WEB_ORIGIN || 'http://localhost:3000');
+  res.setHeader('Vary', 'Origin');
+  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PATCH, DELETE, OPTIONS');
+  res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type');
+  if (req.method === 'OPTIONS') {
+    res.status(204).end();
+    return;
+  }
+  next();
+});
+
 app.use(express.json({ limit: '1mb' }));
 
 app.get('/health', (req, res) => {
   res.json({ status: 'ok' });
 });
+
+app.use('/', authRoutes);
+app.use('/v1', authRoutes);
 
 app.use((req, res) => {
   res.status(404).json({
@@ -29,11 +45,12 @@ app.use((req, res) => {
 app.use((err, req, res, next) => {
   if (res.headersSent) return next(err);
 
-  const status = err.status || 500;
-  const code = err.code || (status === 400 ? 'VALIDATION_FAILED' : 'INTERNAL_ERROR');
+  const isApp = Boolean(err && err.isAppError);
+  const status = isApp ? err.status : err && err.status === 400 ? 400 : 500;
+  const code = isApp ? err.code : status === 400 ? 'VALIDATION_FAILED' : 'INTERNAL_ERROR';
   const message = status === 500 ? 'Internal server error.' : err.message;
 
-  if (status === 500) {
+  if (status >= 500) {
     console.error(JSON.stringify({ level: 'error', requestId: req.id, message: err.message, stack: err.stack }));
   }
 
