@@ -49,4 +49,57 @@ async function requireAuth(req, res, next) {
   }
 }
 
-module.exports = { requireAuth, USER_COLUMNS };
+async function optionalAuth(req, res, next) {
+  try {
+    const header = req.get('authorization') || '';
+    if (!header.startsWith('Bearer ')) {
+      next();
+      return;
+    }
+    const token = header.slice('Bearer '.length).trim();
+    if (!token) {
+      next();
+      return;
+    }
+
+    let claims;
+    try {
+      claims = await verifyAccessToken(token);
+    } catch {
+      next();
+      return;
+    }
+
+    const { rows } = await getPool().query(
+      `SELECT ${USER_COLUMNS} FROM users WHERE id = $1`,
+      [claims.userId],
+    );
+    const user = rows[0];
+    if (!user || user.status === 'disabled' || user.token_version !== claims.ver) {
+      next();
+      return;
+    }
+
+    req.user = user;
+    req.auth = claims;
+    next();
+  } catch (err) {
+    next(err);
+  }
+}
+
+function requireRole(...roles) {
+  return (req, res, next) => {
+    if (!req.user) {
+      next(new AppError('UNAUTHORIZED', 401, 'Missing or invalid Authorization header.'));
+      return;
+    }
+    if (!roles.includes(req.user.role)) {
+      next(new AppError('FORBIDDEN', 403, 'You do not have permission to perform this action.'));
+      return;
+    }
+    next();
+  };
+}
+
+module.exports = { requireAuth, optionalAuth, requireRole, USER_COLUMNS };

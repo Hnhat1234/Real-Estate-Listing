@@ -15,4 +15,19 @@ const validationError = (message, details = null) =>
 const invalidCredentials = () =>
   new AppError('INVALID_CREDENTIALS', 401, 'Invalid email or password.');
 
-module.exports = { AppError, validationError, invalidCredentials };
+const forbiddenError = (code = 'FORBIDDEN', message = 'Forbidden.', details = null) =>
+  new AppError(code, 403, message, details);
+
+const notFoundError = (code, message) => new AppError(code, 404, message);
+
+const conflictError = (code, message, details = null) =>
+  new AppError(code, 409, message, details);
+
+module.exports = {
+  AppError,
+  validationError,
+  invalidCredentials,
+  forbiddenError,
+  notFoundError,
+  conflictError,
+};

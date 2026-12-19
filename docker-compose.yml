@@ -6,7 +6,7 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:-postgres}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
     ports:
-      - "${POSTGRES_PORT:-5432}:5432"
+      - "${POSTGRES_PORT:-5433}:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
       - ./database/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
@@ -19,12 +19,12 @@ services:
   backend:
     image: node:22-alpine
     working_dir: /app
-    command: sh -c "npm install --no-audit --no-fund && npm run db:migrate && npm run dev"
+    command: sh -c "npm run db:migrate && npm run dev"
     environment:
       NODE_ENV: development
       PORT: 3001
       DB_HOST: db
-      DB_PORT: 5432
+      DB_PORT: 5433
       DB_NAME: ${POSTGRES_DB:-realestate}
       DB_USER: ${POSTGRES_USER:-postgres}
       DB_PASSWORD: ${POSTGRES_PASSWORD:-postgres}

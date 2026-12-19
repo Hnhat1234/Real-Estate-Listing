@@ -376,10 +376,10 @@ For `distance` sort, the cursor carries `distance_m` rounded to 3 decimals plus 
 
 ## Connection handling
 
-- Use **RDS Proxy** with IAM authentication when Learner Lab supports it and provides a compatible role. If the lab cannot provision the proxy, connect Lambda to the private RDS instance endpoint and read the database username and password from Secrets Manager at runtime.
-- `pg` pool size 1 per execution environment; RDS Proxy multiplexes across concurrency.
+- Connect Lambdas directly to the private RDS instance endpoint; the pool is a single `pg.Pool` per execution environment configured from Lambda environment variables (or runtime secret loading when deployed that way).
+- `pg` pool size 1 per execution environment; keep Lambda concurrency sized so connections stay within the RDS limit.
 - Set `statement_timeout = 5s` and `idle_in_transaction_session_timeout = 10s`.
-- If transaction pooling mode is used, disable prepared statements in the driver (`prepare: false`) — unnamed statements only.
+- Use unnamed statements (`prepare: false`) only when a pooling layer requires it; direct RDS connections can use the default prepared statements.
 
 ## Retention and cleanup
 

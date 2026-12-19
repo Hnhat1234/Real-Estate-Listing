@@ -29,8 +29,7 @@ Deploy the course project to AWS Learner Lab. Use `us-east-1` by default or `us-
 | **Lambda — ingester** | Node.js `nodejs22.x`, 1024 MB, 60 s timeout. Trigger on `s3:ObjectCreated:*` in the media bucket with object key prefix `listings/` | Keep the bucket and function in the same region |
 | **Rekognition** | `DetectLabels` (MaxLabels 20, MinConfidence from env), `DetectModerationLabels` (MinConfidence 60) | Called by the ingester only |
 | **RDS** | PostgreSQL 16, `db.t4g.micro` dev / `db.t4g.medium` prod, Multi-AZ in prod, 7-day PITR | `postgis`, `pg_trgm` extensions |
-| **RDS Proxy** | IAM auth, 2 connections per Lambda concurrency target | Use if the lab supports the service and provides a compatible IAM role |
-| **Secrets Manager** | Database credentials and the JWT signing key | RDS Proxy reads the database secret for the proxy path. Lambdas read it at runtime for direct RDS. |
+| **Secrets Manager** | Database credentials and the JWT signing key | Lambdas read credentials at runtime for the private RDS endpoint |
 | **SES** | *(optional)* Verified domain identity for reset/verification emails | If unset, tokens are logged locally only in `dev` |
 | **CloudWatch** | Log groups per Lambda (30-day retention), alarms, dashboard | JSON structured logs |
 | **X-Ray** | Active tracing on all Lambdas and API Gateway | Sampled in prod |
@@ -41,7 +40,7 @@ Deploy the course project to AWS Learner Lab. Use `us-east-1` by default or `us-
 | Stack | Resources |
 | --- | --- |
 | `NetworkStack` | VPC, subnets, endpoints, security groups |
-| `DataStack` | RDS instance, subnet group, parameter group, RDS Proxy, DB secret |
+| `DataStack` | RDS instance, subnet group, parameter group, DB secret |
 | `AuthStack` | JWT signing secret in Secrets Manager, optional SES domain identity and IAM policy |
 | `StorageStack` | Web bucket, media bucket, bucket policies, CORS, lifecycle rules |
 | `ApiStack` | API Gateway, API/authorizer/ingester Lambdas, S3 event notification, IAM roles |
@@ -79,13 +78,13 @@ Stack dependencies: `NetworkStack` → `DataStack` → `ApiStack`; `AuthStack` a
 
 ## IAM
 
-For Learner Lab, use the supplied roles and verify their permissions before deploying. The table lists permissions needed by the proposed architecture. RDS Proxy needs a role that the RDS service can assume and that can access its database secret. Use the direct private RDS connection if the lab does not provide a compatible role. GitHub OIDC requires a preconfigured deploy role.
+For Learner Lab, use the supplied roles and verify their permissions before deploying. The table lists permissions needed by the proposed architecture. Lambdas connect directly to the private RDS instance endpoint and read database credentials from the configured environment/Secrets Manager. GitHub OIDC requires a preconfigured deploy role.
 
 | Role | Permissions |
 | --- | --- |
 | Authorizer Lambda | `secretsmanager:GetSecretValue` for the JWT signing secret, logs scoped to its log group, `xray:PutTraceSegments` |
-| API Lambda | `s3:PutObject` on `media/listings/*` (presign), `s3:GetObject` on media, IAM database authentication via the proxy or `secretsmanager:GetSecretValue` for direct RDS, Secrets Manager read for the JWT secret, `ses:SendEmail` on the verified identity (if enabled), logs, X-Ray |
-| Ingester Lambda | `s3:GetObject`, `s3:DeleteObject` on media, `rekognition:DetectLabels`, `rekognition:DetectModerationLabels`, IAM database authentication via the proxy or `secretsmanager:GetSecretValue` for direct RDS, logs, X-Ray |
+| API Lambda | `s3:PutObject` on `media/listings/*` (presign), `s3:GetObject` on media, access to the private RDS endpoint (database credentials from env or Secrets Manager), Secrets Manager read for the JWT secret, `ses:SendEmail` on the verified identity (if enabled), logs, X-Ray |
+| Ingester Lambda | `s3:GetObject`, `s3:DeleteObject` on media, `rekognition:DetectLabels`, `rekognition:DetectModerationLabels`, access to the private RDS endpoint (database credentials from env or Secrets Manager), logs, X-Ray |
 | GitHub Actions | OIDC trust to a deploy role: `cloudformation:*`, `s3:*` on CDK staging bucket, `iam:PassRole` limited to CDK roles |
 | CloudFront | OAC read on the web bucket only |
 
@@ -105,7 +104,7 @@ No wildcard `Action: "*"` or `Resource: "*"` in application roles. Presigned URL
 
 ## Cost
 
-Fixed cost is dominated by RDS and RDS Proxy; usage cost comes from Lambda, S3, CloudFront, Rekognition, SES, and CloudWatch. At this scale, sizing and availability choices (single-AZ dev, Multi-AZ prod) matter more than request volume.
+Fixed cost is dominated by RDS; usage cost comes from Lambda, S3, CloudFront, Rekognition, SES, and CloudWatch. At this scale, sizing and availability choices (single-AZ dev, Multi-AZ prod) matter more than request volume.
 
 Estimate with the AWS pricing calculator before committing to a budget, and set an AWS Budgets alarm. Production costs more than dev because of Multi-AZ RDS, higher traffic, and VPC interface endpoints.
 

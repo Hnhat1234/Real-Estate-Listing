@@ -1,6 +1,7 @@
 const crypto = require('node:crypto');
 const express = require('express');
 const authRoutes = require('./src/modules/auth/routes');
+const listingRoutes = require('./src/modules/listings/routes');
 
 const app = express();
 
@@ -30,6 +31,8 @@ app.get(['/health', '/v1/health'], (req, res) => {
 
 app.use('/', authRoutes);
 app.use('/v1', authRoutes);
+app.use('/', listingRoutes);
+app.use('/v1', listingRoutes);
 
 app.use((req, res) => {
   res.status(404).json({
