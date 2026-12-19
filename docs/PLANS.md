@@ -10,7 +10,7 @@ Roadmap and phases for the Real Estate Listing Portal.
 2. Prefer managed AWS services over self-hosted components, except where explicitly decided otherwise (D3).
 3. Keep the API stateless; all state lives in RDS or S3.
 4. Every infrastructure change is code (CDK), reviewed, and deployed by CI.
-5. Cost is a design constraint: no always-on compute beyond RDS and NAT.
+5. Cost is a design constraint: no always-on compute beyond RDS and RDS Proxy.
 
 ## Phases
 

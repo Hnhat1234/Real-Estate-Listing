@@ -1,0 +1,45 @@
+"use client";
+
+import { useEffect, type ReactNode } from "react";
+import { useRouter } from "next/navigation";
+import { useAuth } from "@/lib/auth-context";
+import type { UserRole } from "@/lib/types";
+
+export function RequireAuth({ children }: { children: ReactNode }) {
+  const { user, status } = useAuth();
+  const router = useRouter();
+
+  useEffect(() => {
+    if (status === "anonymous") {
+      const returnTo =
+        typeof window !== "undefined"
+          ? `${window.location.pathname}${window.location.search}`
+          : "/dashboard";
+      router.replace(`/login?returnTo=${encodeURIComponent(returnTo)}`);
+    }
+  }, [status, router]);
+
+  if (status === "loading") {
+    return <p className="p-8 text-sm text-zinc-500">Checking session...</p>;
+  }
+  if (!user) return null;
+  return <>{children}</>;
+}
+
+export function RequireRole({ roles, children }: { roles: UserRole[]; children: ReactNode }) {
+  const { user, status } = useAuth();
+  const router = useRouter();
+
+  useEffect(() => {
+    if (status === "anonymous") {
+      router.replace("/login?returnTo=%2Fdashboard");
+    }
+  }, [status, router]);
+
+  if (status === "loading") {
+    return <p className="p-8 text-sm text-zinc-500">Checking session...</p>;
+  }
+  if (!user) return null;
+  if (!roles.includes(user.role)) return null;
+  return <>{children}</>;
+}

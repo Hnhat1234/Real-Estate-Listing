@@ -57,6 +57,7 @@ backend/      Node.js Lambda service
 frontend/     Next.js app (static build for S3)
 docs/         Architecture, design, and operational documentation
 scripts/      Local development and release helper scripts
+public_lambda/ Public lambda to interact with Public API endpoints.
 ```
 
 ## Getting Started

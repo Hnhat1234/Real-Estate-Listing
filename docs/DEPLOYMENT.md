@@ -132,7 +132,7 @@ Logs: JSON, 30-day retention in dev, 90 days in prod (export to S3 if longer is 
 | Images wrongly `rejected` | Moderation threshold, Rekognition response | Lower threshold, re-run ingester for the image, manual admin override |
 | Slow search | `pg_stat_statements`, missing index, large radius | Confirm GIST index is used (`EXPLAIN`), cap radius, analyze table |
 | DB connections exhausted | RDS connections, Lambda pool size, proxy metrics if used | Reduce Lambda concurrency and confirm the functions use the configured database endpoint |
-| Cost spike | Cost Explorer by service | Check Rekognition call volume and NAT data processing |
+| Cost spike | Cost Explorer by service | Check Rekognition call volume, VPC endpoint hours, and data transfer |
 
 ## Release checklist
 
