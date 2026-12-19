@@ -10,6 +10,7 @@ LAMBDA_RUNTIME="${LAMBDA_RUNTIME:-nodejs22.x}"
 LAMBDA_MEMORY_SIZE="${LAMBDA_MEMORY_SIZE:-512}"
 LAMBDA_TIMEOUT="${LAMBDA_TIMEOUT:-10}"
 LAMBDA_ALIAS="${LAMBDA_ALIAS:-}"
+LAMBDA_INCLUDE="${LAMBDA_INCLUDE:-}"
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BACKEND_DIR="${ROOT_DIR}/backend"
@@ -20,12 +21,24 @@ ZIP_PATH="${ROOT_DIR}/.build/backend.zip"
 rm -rf "$BUILD_DIR"
 mkdir -p "$BUILD_DIR" "$(dirname "$ZIP_PATH")"
 
-rsync -a \
-  --exclude 'node_modules' \
-  --exclude 'test' \
-  --exclude '.commandcode' \
-  --exclude '.git' \
-  "${BACKEND_DIR}/" "${BUILD_DIR}/"
+if [[ -n "$LAMBDA_INCLUDE" ]]; then
+  read -ra include_paths <<< "$LAMBDA_INCLUDE"
+  (
+    cd "$BACKEND_DIR"
+    rsync -aR "${include_paths[@]}" "${BUILD_DIR}/"
+  )
+  cp "${BACKEND_DIR}/package.json" "${BUILD_DIR}/"
+  if [[ -f "${BACKEND_DIR}/package-lock.json" ]]; then
+    cp "${BACKEND_DIR}/package-lock.json" "${BUILD_DIR}/"
+  fi
+else
+  rsync -a \
+    --exclude 'node_modules' \
+    --exclude 'test' \
+    --exclude '.commandcode' \
+    --exclude '.git' \
+    "${BACKEND_DIR}/" "${BUILD_DIR}/"
+fi
 
 rsync -a \
   --exclude '.git' \

@@ -60,11 +60,12 @@ Order matters: infrastructure → migrations → code that depends on the schema
 1. **Verify** — see [TESTING.md](TESTING.md). A failure stops the pipeline.
 2. **Synth** — `pnpm cdk synth --context env=$ENV`, artifact uploaded.
 3. **Deploy stacks** — `pnpm cdk deploy --all --context env=$ENV --require-approval never --outputs-file outputs.json`.
-4. **Migrate** — invoke the `MigrateLambda` and wait for success:
+4. **Migrate** — invoke the `MigrateLambda` and wait for success (`backend/migrate.js`, handler `migrate.handler`; the backend workflow deploys it and invokes it automatically):
    ```bash
-   aws lambda invoke --function-name "$MIGRATE_FN" --payload '{"direction":"up"}' /tmp/out.json
+   aws lambda invoke --function-name "$MIGRATE_FN" --payload '{"direction":"up"}' --cli-binary-format raw-in-base64-out /tmp/out.json
+   jq -e '.ok == true' /tmp/out.json
    ```
-   The function acquires an advisory lock, so concurrent deploys are safe. A failed migration aborts the pipeline before the API code that needs the new schema is promoted.
+   Give the function the same VPC/subnet/security-group access and database environment variables as the API Lambda. The function acquires an advisory lock, so concurrent deploys are safe. A failed migration aborts the pipeline before the API code that needs the new schema is promoted.
 5. **Frontend** — build with `NEXT_PUBLIC_*` values read from stack exports, `aws s3 sync frontend/out s3://$WEB_BUCKET --delete`, then invalidate `/*`.
 6. **Smoke** — `GET /health` returns 200; the smoke account can log in and `GET /me` succeeds; one published listing is returned by search; the site's `index.html` responds 200 with the expected build hash.
 7. **Prod** — repeat 2–6 behind a manual approval with the same commit.
