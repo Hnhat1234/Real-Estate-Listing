@@ -1,26 +1,36 @@
-# Backend
+# Backend APIs by role
 
-The current backend is a CommonJS Node.js service built with Express. It serves the health endpoint, authentication API, listing CRUD/public-browsing APIs, and listing-image APIs locally and through a Lambda adapter (`serverless-http`). It also contains an S3-event image ingester Lambda and a SQL migration runner/Lambda handler.
+The backend supports a real estate listing portal. The course deliverable covers listings with photos on S3, Rekognition labeling and moderation, PostGIS radius search, price and area filters, and listing details.
 
-The location autocomplete, admin role/moderation endpoints, frontend listing pages, and full AWS deployment wiring remain planned. See [API.md](API.md), [DATABASE.md](DATABASE.md), and [PLANS.md](PLANS.md) for those planned contracts.
+The current implementation uses Express and CommonJS, running locally or through a Lambda adapter. This document groups APIs by user role and retains feature IDs `FE_01`–`FE_23` for cross-reference.
 
-## Actors
+**Status markers** use ☑ for implemented code and ☐ for pending implementation.
 
-The application has four actors:
+**Implemented** means the repository contains the route and its backend logic. Successful deployment to Learner Lab requires separate runtime evidence. **Proposed** means implementation and updates to the contract in [API.md](API.md) are pending. UI flows in the feature descriptions describe intended usage. Listing management and search pages still need frontend implementation.
 
-| Actor | Definition |
-| --- | --- |
-| **Guest** | Unauthenticated visitor. Can browse public content and start authentication flows. |
-| **User** | Authenticated account with `role = user`. Can manage their own session/profile; cannot create listings until promoted. |
-| **Agent** | Authenticated account with `role = agent`. Can do all user actions plus create, edit, publish, archive, and manage their own listings and images. |
-| **Admin** | Authenticated account with `role = admin`. Can do agent actions plus manage user roles/accounts, moderate content, and unarchive listings. |
+## Roles and access rules
+
+| Role | User type | Main permissions |
+| --- | --- | --- |
+| Guest | Unauthenticated visitor | Browse and search public listings, register, log in, and recover an account. |
+| User | Newly registered account | Use public APIs, view their account, and manage their session. |
+| Agent | Account authorized to post listings | Use User APIs and create and manage their own listings and images. |
+| Admin | Portal administrator | Use public/account APIs, manage accounts, archive or restore listings across owners, and manage their own listings. Review images, record manual decisions, and request image reprocessing. |
+
+The database stores three role values, `user`, `agent`, and `admin`. Guest represents an unauthenticated visitor. Registration creates a `user`. The account must be promoted to `agent` before it can create listings.
+
+Protected APIs accept `Authorization: Bearer <accessToken>`. The refresh endpoint accepts a refresh token in the request body so that it can work after the access token expires. Protected requests check account status and token version against the database.
+
+Owner APIs authenticate the caller and check `owner_id`, including for Admin callers. Creating a listing and listing owned properties also require role `agent` or `admin`. Existing listing and image mutation routes check authentication and ownership. Role management must define how demotion affects access to existing listings.
+
+Paths in the tables are relative to the API base URL. Express mounts routes at both `/` and `/v1`. The deployed base URL depends on the API Gateway stage. For a base URL ending in `/v1`, append `/listings` to request listings.
 
 ## Directory structure (current)
 
 ```
 backend/
 ├── app.js                    # Express app: request ID, CORS, JSON parsing, health route,
-│                             # mounts auth and listing routers at / and /v1, 404 + error envelope
+│                             # mounts auth, listing, admin, and location routers at / and /v1
 ├── lambda.js                 # Lambda entry: serverless-http wrapper, strips API Gateway stage prefix
 ├── ingester.js               # Lambda entry: S3 ObjectCreated image ingester (Rekognition)
 ├── migrate.js                # Lambda entry: migration handler ({ok, action, results|migrations})
@@ -40,32 +50,59 @@ backend/
 │   ├── middleware/
 │   │   └── auth.js           # requireAuth, optionalAuth, requireRole, user load, status/token_version checks
 │   └── modules/
+│       ├── admin/
+│       │   ├── routes.js     # Admin account and listing moderation endpoints
+│       │   ├── service.js    # Account mutations, session revocation, and access checks
+│       │   ├── listings-service.js # Listing search, archive/unarchive, and audit
+│       │   └── validation.js # User IDs, filters, cursor, and mutation payloads
 │       ├── auth/
 │       │   └── routes.js     # /auth/register, login, refresh, logout, forgot-password,
 │       │                     # reset-password, verify-email, and GET /me
+│       ├── locations/
+│       │   ├── routes.js     # Public location autocomplete
+│       │   ├── service.js    # Lookup search, ranking, and coordinate projection
+│       │   └── validation.js # Required q and bounded limit
 │       └── listings/
 │           ├── routes.js     # Listing CRUD, publish/archive, public list/detail, /me/listings, images
 │           ├── service.js    # SQL queries, state transitions, image processing, serialization
 │           └── validation.js # Strict body/query validation, filters, cursor codec, upload/reorder rules
 └── test/
+    ├── admin-users.test.js      # Admin account/listing validation and PostgreSQL integration tests
     ├── auth-utils.test.js       # password, JWT, and token helper tests
     ├── health.test.js           # Lambda handler health tests (direct and stage-prefixed paths)
     ├── listings-routes.test.js  # listing route error/validation and ingester key tests
     ├── listings-validation.test.js # listing validation, query parsing, cursor, image rules tests
+    ├── locations.test.js        # Query validation and PostGIS endpoint integration tests
     └── migrate.test.js          # migration loader/executor/handler tests
 ```
 
 Notes:
-- There is no `src/db/schema/`, `src/modules/locations`, `src/modules/admin`, or Hono app in the current tree.
+
+- Admin account, listing, and image administration and location suggestions are implemented. Curated location data still needs to be imported.
 - `src/modules/auth/routes.js` contains route handlers directly; listings are split into `routes.js`, `service.js`, and `validation.js`.
 - `lambda.js` is the API Lambda entry, `ingester.js` the S3-event ingester Lambda entry, and `migrate.js` the migration Lambda entry.
 - The database connection is a module-scoped `pg.Pool` (max 1) connecting directly to the private RDS PostgreSQL/PostGIS endpoint using env credentials; no RDS Proxy is used.
 
-## Feature specifications
+## Guest — Public APIs
 
-Current implementation status: `FE_01`–`FE_08` are implemented by the backend/frontend (with `FE_07` available via the API client and no dedicated page). Backend APIs for `FE_09`–`FE_11` (public listing feed/search/detail), `FE_13`–`FE_20` (listing CRUD, publish/archive, image upload/management), and `FE_21` (`/me/listings`) are implemented; `FE_19` also includes the S3-event ingester handler, pending AWS event-notification wiring. `FE_12` (location autocomplete), `FE_22`–`FE_23` (admin user/moderation), and the frontend listing pages/dashboard listing tools remain planned; the current dashboard is an account shell.
+Authenticated roles can also use these public APIs.
+
+| API | Purpose and main input | Response | Status |
+| --- | --- | --- | --- |
+| `GET /listings` | Browse and search by `q`, `lat/lng/radiusKm` or `bbox`, price with `currency`, area, property type, sort, and pagination. | `200` listing summaries and `nextCursor` | ☑ Implemented · FE_09/10 |
+| `GET /listings/{id}` | View listing information, images, and labels. | `200`, or `404` for an inaccessible listing | ☑ Implemented · FE_11 |
+| `POST /auth/register` | Register with `email`, `password`, and `displayName`. | `201` account and tokens | ☑ Implemented · FE_01 |
+| `POST /auth/login` | Log in with `email` and `password`. | `200` account and tokens | ☑ Implemented · FE_02 |
+| `POST /auth/forgot-password` | Request a password reset using `email`. | `202` generic message | ☑ API and tokens implemented, email delivery pending · FE_05 |
+| `POST /auth/reset-password` | Reset the password with `token` and `newPassword`. | `204` | ☑ Implemented · FE_06 |
+| `POST /auth/verify-email` | Verify the account using an email verification `token`. | `204` | ☑ API implemented, email delivery and dedicated verification page pending · FE_07 |
+| `GET /locations/suggest` | Find locations by `q`, bounded by `limit`. | `200` locations and coordinates | ☑ Implemented · FE_12 |
+
+Location suggestions use the existing `locations` table and return `{ data: [{ city, state, country, lat, lng }] }`. The limit accepts 1-20, defaults to 10, and returns at most that many results. The repository does not include a location dataset or import script yet; an empty table returns an empty list. Coordinates selected on a map can also be used for radius search.
 
 ### FE_01 — Account registration
+
+- [x] Backend implemented.
 
 - **Feature_id:** FE_01
 - **Name:** Account registration
@@ -85,6 +122,8 @@ Current implementation status: `FE_01`–`FE_08` are implemented by the backend/
 
 ### FE_02 — Login
 
+- [x] Backend implemented.
+
 - **Feature_id:** FE_02
 - **Name:** Login
 - **Role:** Guest
@@ -102,7 +141,154 @@ Current implementation status: `FE_01`–`FE_08` are implemented by the backend/
   - Invalid body fields → `400 VALIDATION_FAILED`.
   - Database failure → `500 INTERNAL_ERROR`.
 
+### FE_05 — Forgot password request
+
+- [x] Backend implemented.
+
+- **Feature_id:** FE_05
+- **Name:** Password-reset request
+- **Role:** Guest
+- **Depend on:** FE_01 (account existence), `one_time_tokens` table
+- **Flow:**
+  1. Guest opens `/forgot-password` and submits email.
+  2. Client calls `POST /auth/forgot-password` with the normalized email.
+  3. If the account exists and has fewer than 3 `password_reset` tokens created in the last hour, server creates a 1-hour single-use reset token (SHA-256 hash stored).
+  4. Server always returns `202` with a generic message; UI shows "If the account exists, a reset link has been sent."
+- **Exception Flow:**
+  - Invalid email/body → `400 VALIDATION_FAILED`.
+  - Unknown email or rate limit reached (3 per hour) → no token is created but response is still `202` to prevent account enumeration.
+  - Email delivery is not configured yet; in non-production the reset token is logged for development.
+  - Database failure → `500 INTERNAL_ERROR`.
+
+### FE_06 — Reset password
+
+- [x] Backend implemented.
+
+- **Feature_id:** FE_06
+- **Name:** Password reset
+- **Role:** Guest (with a reset token)
+- **Depend on:** FE_05 (reset token), `users`/`one_time_tokens`/`refresh_tokens` tables
+- **Flow:**
+  1. Guest opens `/reset-password?token=...`, enters a new password and confirmation.
+  2. Client calls `POST /auth/reset-password` with `{ token, newPassword }`.
+  3. Server hashes the new password and, in a transaction, consumes the matching unused unexpired `password_reset` token.
+  4. Server updates `password_hash`, increments `token_version`, resets failed-login/lock fields, and revokes all active refresh tokens for the user.
+  5. Server returns `204`; UI confirms success and links to `/login`.
+- **Exception Flow:**
+  - Password validation failure → `400 VALIDATION_FAILED`; missing token in URL is handled client-side before submission.
+  - Unknown, used, or expired token → `400 INVALID_RESET_TOKEN`; UI shows the reset link is invalid/used/expired.
+  - Concurrent reset requests: the atomic `used_at IS NULL` consumption allows only one to succeed.
+  - Database failure → `500 INTERNAL_ERROR`.
+
+### FE_07 — Verify email
+
+- [x] Backend implemented.
+
+- **Feature_id:** FE_07
+- **Name:** Email verification
+- **Role:** Guest (with a verification token)
+- **Depend on:** FE_01 (verification token issued at registration), `one_time_tokens`/`users` tables
+- **Flow:**
+  1. Guest follows the verification link carrying a token and the client calls `POST /auth/verify-email` with `{ token }`.
+  2. Server looks up the matching `email_verification` token by hash.
+  3. If unused and unexpired, server marks the token used and sets `users.email_verified_at` (preserving an existing value).
+  4. Server returns `204`; profile displays `emailVerified: true`.
+- **Exception Flow:**
+  - Missing/invalid token → `400 VALIDATION_FAILED` (`Invalid verification token.`).
+  - Expired token → `400 VALIDATION_FAILED` (`Verification token has expired.`).
+  - Already-used token → `204` (idempotent).
+  - Database failure → `500 INTERNAL_ERROR`.
+
+### FE_09 — View estate listings
+
+- [x] Backend implemented.
+
+- **Feature_id:** FE_09
+- **Name:** View estate listings (home/listing feed)
+- **Role:** Guest, User, Agent, Admin
+- **Depend on:** `listings`/`listing_images`/`image_labels`, public `GET /listings` endpoint
+- **Flow:**
+  1. Actor opens the landing page `/` (or another public listing feed).
+  2. Client loads published estate listings without requiring authentication (for example `GET /listings` with a public feed query such as newest/featured and a page limit).
+  3. Server returns published, non-deleted listing cards: title, property type, price/currency, area, location summary, cover image (lowest-position `ready` image), top labels, and `publishedAt`.
+  4. Page renders the listing cards; actor can select a card to open listing detail (`FE_11`) or go to search (`FE_10`) for filtered exploration.
+- **Exception Flow:**
+  - No published listings → show an empty-state message.
+  - API/network error → show an error state with retry.
+  - Invalid feed query parameters → `400 VALIDATION_FAILED`; server/database error → `500 INTERNAL_ERROR`.
+  - The public feed includes only published, non-deleted listings. The current schema has no separate listing approval state.
+  - Public viewing does not require a bearer token; an expired local session does not block the feed.
+  - Current implementation note: backend `GET /listings` supports the public feed (for example with `sort=newest`); landing-page UI rendering is still planned.
+
+### FE_10 — Search listings
+
+- [x] Backend implemented.
+
+- **Feature_id:** FE_10
+- **Name:** Listing search
+- **Role:** Guest, User, Agent, Admin
+- **Depend on:** FE_09 (public listing data), `listings` (PostGIS + full-text index), `listing_images`/`image_labels` for cover/labels
+- **Flow:**
+  1. Actor opens `/search` and provides filters in the URL: `q`, `lat`/`lng`/`radiusKm` or `bbox`, price range + `currency`, bedrooms, bathrooms, area range, property types, `sort`, `cursor`, `limit`.
+  2. Client calls `GET /listings` with the validated query parameters.
+  3. Server builds one parameterized SQL query combining full-text search, PostGIS radius/bbox, filters, sort, and keyset cursor pagination (limit up to 100).
+  4. Server returns published, non-deleted listing summaries with cover image, top labels, and `nextCursor`; the planned client renders results and map markers.
+- **Exception Flow:**
+  - Invalid filter combinations (e.g. `lat`/`lng` without `radiusKm`, `bbox` with `radiusKm`, `sort=distance` without coordinates, price filter without currency) or invalid values → `400 VALIDATION_FAILED`.
+  - An invalid cursor is rejected as a validation error.
+  - Database failure → `500 INTERNAL_ERROR`.
+
+### FE_11 — View listing detail
+
+- [x] Backend implemented.
+
+- **Feature_id:** FE_11
+- **Name:** Listing detail page
+- **Role:** Guest, User, Agent, Admin
+- **Depend on:** FE_09, FE_10 (feed/search links), `listings`/`listing_images`/`image_labels`
+- **Flow:**
+  1. Actor opens `/listings/{id}`; client calls `GET /listings/{id}`.
+  2. Server loads the listing, images ordered by `position`, and labels per image.
+  3. Published listings are visible to all actors; draft listings are visible only to their owner and admins.
+  4. Page renders detail, gallery, labels, price, attributes, and owner actions when applicable.
+- **Exception Flow:**
+  - Missing, soft-deleted, or non-visible listing (including another user's draft) → `404 LISTING_NOT_FOUND`.
+  - Database failure → `500 INTERNAL_ERROR`.
+
+### FE_12 — Location autocomplete
+
+- [x] Backend implemented; location data import and frontend integration pending.
+
+- **Feature_id:** FE_12
+- **Name:** Location autocomplete
+- **Role:** Guest, User, Agent, Admin
+- **Depend on:** `locations` lookup table
+- **Flow:**
+  1. Actor types in a location field (`?q=...&limit=...`); client calls `GET /locations/suggest`.
+  2. Server requires a trimmed `q` of 1-200 characters and an optional integer `limit` of 1-20 (default 10). Unknown and repeated query parameters are rejected.
+  3. Search matches literal text in city, state, or country code without case sensitivity. Accent normalization is not provided.
+  4. Matches are ranked by prefix then population (descending, nulls last), with stable ties, and returned as `{ data: [{ city, state, country, lat, lng }] }`.
+  5. Client shows suggestions for selection in search and listing forms.
+- **Exception Flow:**
+  - Missing/invalid query or limit → `400 VALIDATION_FAILED`.
+  - No matches → empty `data` list.
+  - Database failure → `500 INTERNAL_ERROR`.
+
+## User — Shared account APIs
+
+Agent and Admin accounts also use these APIs.
+
+| API | Purpose and main input | Response | Status |
+| --- | --- | --- | --- |
+| `GET /me` | Read the signed-in account. | `200` profile with role and email verification status | ☑ Implemented · FE_08 |
+| `POST /auth/refresh` | Submit `refreshToken` to obtain a new token pair. | `200` account and tokens | ☑ Implemented · FE_03 |
+| `POST /auth/logout` | Submit a bearer token and `refreshToken` to end the session. | `204` | ☑ Implemented · FE_04 |
+
+The initial version can grant posting access through administrator tooling. APIs for requesting Agent access, editing profiles, saving favorites, and search history are possible extensions after the required AWS workflow is operational.
+
 ### FE_03 — Refresh session
+
+- [x] Backend implemented.
 
 - **Feature_id:** FE_03
 - **Name:** Session restoration and token rotation
@@ -123,6 +309,8 @@ Current implementation status: `FE_01`–`FE_08` are implemented by the backend/
 
 ### FE_04 — Logout
 
+- [x] Backend implemented.
+
 - **Feature_id:** FE_04
 - **Name:** Logout
 - **Role:** User, Agent, Admin
@@ -138,59 +326,9 @@ Current implementation status: `FE_01`–`FE_08` are implemented by the backend/
   - Unknown/other user's refresh token is a no-op and still returns `204`.
   - If the access token is expired, the client refreshes once and retries logout; local state is cleared even if the server call fails.
 
-### FE_05 — Forgot password request
-
-- **Feature_id:** FE_05
-- **Name:** Password-reset request
-- **Role:** Guest
-- **Depend on:** FE_01 (account existence), `one_time_tokens` table
-- **Flow:**
-  1. Guest opens `/forgot-password` and submits email.
-  2. Client calls `POST /auth/forgot-password` with the normalized email.
-  3. If the account exists and has fewer than 3 `password_reset` tokens created in the last hour, server creates a 1-hour single-use reset token (SHA-256 hash stored).
-  4. Server always returns `202` with a generic message; UI shows "If the account exists, a reset link has been sent."
-- **Exception Flow:**
-  - Invalid email/body → `400 VALIDATION_FAILED`.
-  - Unknown email or rate limit reached (3 per hour) → no token is created but response is still `202` to prevent account enumeration.
-  - Email delivery is not configured yet; in non-production the reset token is logged for development.
-  - Database failure → `500 INTERNAL_ERROR`.
-
-### FE_06 — Reset password
-
-- **Feature_id:** FE_06
-- **Name:** Password reset
-- **Role:** Guest (with a reset token)
-- **Depend on:** FE_05 (reset token), `users`/`one_time_tokens`/`refresh_tokens` tables
-- **Flow:**
-  1. Guest opens `/reset-password?token=...`, enters a new password and confirmation.
-  2. Client calls `POST /auth/reset-password` with `{ token, newPassword }`.
-  3. Server hashes the new password and, in a transaction, consumes the matching unused unexpired `password_reset` token.
-  4. Server updates `password_hash`, increments `token_version`, resets failed-login/lock fields, and revokes all active refresh tokens for the user.
-  5. Server returns `204`; UI confirms success and links to `/login`.
-- **Exception Flow:**
-  - Password validation failure → `400 VALIDATION_FAILED`; missing token in URL is handled client-side before submission.
-  - Unknown, used, or expired token → `400 INVALID_RESET_TOKEN`; UI shows the reset link is invalid/used/expired.
-  - Concurrent reset requests: the atomic `used_at IS NULL` consumption allows only one to succeed.
-  - Database failure → `500 INTERNAL_ERROR`.
-
-### FE_07 — Verify email
-
-- **Feature_id:** FE_07
-- **Name:** Email verification
-- **Role:** Guest (with a verification token)
-- **Depend on:** FE_01 (verification token issued at registration), `one_time_tokens`/`users` tables
-- **Flow:**
-  1. Guest follows the verification link carrying a token and the client calls `POST /auth/verify-email` with `{ token }`.
-  2. Server looks up the matching `email_verification` token by hash.
-  3. If unused and unexpired, server marks the token used and sets `users.email_verified_at` (preserving an existing value).
-  4. Server returns `204`; profile displays `emailVerified: true`.
-- **Exception Flow:**
-  - Missing/invalid token → `400 VALIDATION_FAILED` (`Invalid verification token.`).
-  - Expired token → `400 VALIDATION_FAILED` (`Verification token has expired.`).
-  - Already-used token → `204` (idempotent).
-  - Database failure → `500 INTERNAL_ERROR`.
-
 ### FE_08 — View own profile
+
+- [x] Backend implemented.
 
 - **Feature_id:** FE_08
 - **Name:** Current user profile and account overview
@@ -208,74 +346,30 @@ Current implementation status: `FE_01`–`FE_08` are implemented by the backend/
   - Disabled account → `403 ACCOUNT_DISABLED`.
   - Database failure → `500 INTERNAL_ERROR`.
 
-### FE_09 — View estate listings
+## Agent — Listing and image APIs
 
-- **Feature_id:** FE_09
-- **Name:** View estate listings (home/listing feed)
-- **Role:** Guest, User, Agent, Admin
-- **Depend on:** `listings`/`listing_images`/`image_labels`, public `GET /listings` endpoint
-- **Flow:**
-  1. Actor opens the landing page `/` (or another public listing feed).
-  2. Client loads published estate listings without requiring authentication (for example `GET /listings` with a public feed query such as newest/featured and a page limit).
-  3. Server returns published, non-deleted listing cards: title, property type, price/currency, area, location summary, cover image (lowest-position `ready` image), top labels, and `publishedAt`.
-  4. Page renders the listing cards; actor can select a card to open listing detail (`FE_11`) or go to search (`FE_10`) for filtered exploration.
-- **Exception Flow:**
-  - No published listings → show an empty-state message.
-  - API/network error → show an error state with retry.
-  - Invalid feed query parameters → `400 VALIDATION_FAILED`; server/database error → `500 INTERNAL_ERROR`.
-  - Draft, archived, soft-deleted, and unapproved listings are excluded from the public feed.
-  - Public viewing does not require a bearer token; an expired local session does not block the feed.
-  - Current implementation note: backend `GET /listings` supports the public feed (for example with `sort=newest`); landing-page UI rendering is still planned.
+Admins can use these APIs for their own listings. Every mutation requires a bearer token, and operations on existing listings check ownership.
 
-### FE_10 — Search listings
+| API | Purpose and main input | Response | Status |
+| --- | --- | --- | --- |
+| `GET /me/listings` | List owned properties with status filters and pagination. | `200` listings and `nextCursor` | ☑ Implemented · FE_21 |
+| `POST /listings` | Create a draft with property information and coordinates. | `201` new listing | ☑ Implemented · FE_13 |
+| `PATCH /listings/{id}` | Update submitted fields. State transitions use separate APIs. | `200` updated listing | ☑ Implemented · FE_14 |
+| `DELETE /listings/{id}` | Soft-delete using `deleted_at` and remove the listing from search. | `204` | ☑ Implemented · FE_15 |
+| `POST /listings/{id}/publish` | Publish a complete draft with at least one `ready` image. | `200` published listing | ☑ Implemented · FE_16 |
+| `POST /listings/{id}/archive` | Archive a published listing. | `200` archived listing | ☑ Implemented · FE_17 |
+| `POST /listings/{id}/images` | Submit `contentType` and `sizeBytes` to create an image record and request an S3 upload URL. | `201` `imageId`, PUT URL, headers, and expiry | ☑ Implemented · FE_18 |
+| `POST /listings/{id}/images/{imageId}/complete` | Check the S3 object and process a pending upload on demand. | `200` image and status | ☑ Implemented · FE_20 |
+| `PATCH /listings/{id}/images/order` | Submit `{ imageIds }` to reorder listing images. | `200` updated image order | ☑ Implemented · FE_20 |
+| `DELETE /listings/{id}/images/{imageId}` | Delete the image record and S3 object. | `204` | ☑ Implemented · FE_20 |
 
-- **Feature_id:** FE_10
-- **Name:** Listing search
-- **Role:** Guest, User, Agent, Admin
-- **Depend on:** FE_09 (public listing data), `listings` (PostGIS + full-text index), `listing_images`/`image_labels` for cover/labels
-- **Flow:**
-  1. Actor opens `/search` and provides filters in the URL: `q`, `lat`/`lng`/`radiusKm` or `bbox`, price range + `currency`, bedrooms, bathrooms, area range, property types, `sort`, `cursor`, `limit`.
-  2. Client calls `GET /listings` with the validated query parameters.
-  3. Server builds one parameterized SQL query combining full-text search, PostGIS radius/bbox, filters, sort, and keyset cursor pagination (limit up to 100).
-  4. Server returns published, non-deleted listing summaries with cover image, top labels, `nextCursor`, and optional `total`; client renders results and map markers.
-- **Exception Flow:**
-  - Invalid filter combinations (e.g. `lat`/`lng` without `radiusKm`, `bbox` with `radiusKm`, `sort=distance` without coordinates, price filter without currency) or invalid values → `400 VALIDATION_FAILED`.
-  - Invalid/expired cursor is rejected as a validation error rather than interpreted as SQL.
-  - Database failure → `500 INTERNAL_ERROR`.
+The demo flow is draft creation → upload URL → S3 upload → image `ready` → publish → search and view details. APIs return `400` for invalid input, `401` for an invalid session, `403` for insufficient permissions, and `404` for missing or inaccessible resources. Listing state conflicts return `409`.
 
-### FE_11 — View listing detail
-
-- **Feature_id:** FE_11
-- **Name:** Listing detail page
-- **Role:** Guest, User, Agent, Admin
-- **Depend on:** FE_09, FE_10 (feed/search links), `listings`/`listing_images`/`image_labels`
-- **Flow:**
-  1. Actor opens `/listings/{id}`; client calls `GET /listings/{id}`.
-  2. Server loads the listing, images ordered by `position`, and labels per image.
-  3. Published listings are visible to all actors; draft listings are visible only to their owner and admins.
-  4. Page renders detail, gallery, labels, price, attributes, and owner actions when applicable.
-- **Exception Flow:**
-  - Missing, soft-deleted, or non-visible listing (including another user's draft) → `404 LISTING_NOT_FOUND`.
-  - Database failure → `500 INTERNAL_ERROR`.
-
-### FE_12 — Location autocomplete
-
-- **Feature_id:** FE_12
-- **Name:** Location autocomplete
-- **Role:** Guest, User, Agent, Admin
-- **Depend on:** `locations` lookup table
-- **Flow:**
-  1. Actor types in a location field (`?q=...&limit=...`); client calls `GET /locations/suggest`.
-  2. Server validates `q`/`limit` and queries the curated `locations` table.
-  3. Matches are ranked by prefix then population and returned as `{ data: [{ city, state, country, lat, lng }] }`.
-  4. Client shows suggestions for selection in search and listing forms.
-- **Exception Flow:**
-  - Missing/invalid query or limit → `400 VALIDATION_FAILED`.
-  - No matches → empty `data` list.
-  - Database failure → `500 INTERNAL_ERROR`.
-  - Current status: the location autocomplete endpoint is not implemented yet.
+The current lifecycle is `draft` → `published` → `archived`. Admin recovery returns an archived listing to `draft`. Frontend creation, editing, gallery, and listing management pages remain to be implemented.
 
 ### FE_13 — Create listing
+
+- [x] Backend implemented.
 
 - **Feature_id:** FE_13
 - **Name:** Create a draft listing
@@ -294,6 +388,8 @@ Current implementation status: `FE_01`–`FE_08` are implemented by the backend/
 
 ### FE_14 — Update listing
 
+- [x] Backend implemented.
+
 - **Feature_id:** FE_14
 - **Name:** Edit listing
 - **Role:** Agent, Admin (listing owner)
@@ -305,12 +401,14 @@ Current implementation status: `FE_01`–`FE_08` are implemented by the backend/
   4. Server returns `200` with the updated listing.
 - **Exception Flow:**
   - Invalid/unknown fields or invalid values → `400 VALIDATION_FAILED`.
-  - Non-owner caller → `403 NOT_OWNER`; role `user` → `403 FORBIDDEN`.
+  - Non-owner caller → `403 NOT_OWNER`. The current update route checks authentication and ownership; role changes need the policy described above.
   - Missing listing → `404 LISTING_NOT_FOUND`.
   - Disallowed state change → `409 INVALID_STATE_TRANSITION`.
   - Missing/invalid token → `401`.
 
 ### FE_15 — Delete listing
+
+- [x] Backend implemented.
 
 - **Feature_id:** FE_15
 - **Name:** Delete listing
@@ -329,6 +427,8 @@ Current implementation status: `FE_01`–`FE_08` are implemented by the backend/
 
 ### FE_16 — Publish listing
 
+- [x] Backend implemented.
+
 - **Feature_id:** FE_16
 - **Name:** Publish a listing
 - **Role:** Agent, Admin (listing owner)
@@ -344,6 +444,8 @@ Current implementation status: `FE_01`–`FE_08` are implemented by the backend/
   - Non-owner → `403 NOT_OWNER`; missing listing → `404 LISTING_NOT_FOUND`; missing/invalid token → `401`.
 
 ### FE_17 — Archive listing
+
+- [x] Backend implemented.
 
 - **Feature_id:** FE_17
 - **Name:** Archive listing
@@ -361,12 +463,14 @@ Current implementation status: `FE_01`–`FE_08` are implemented by the backend/
 
 ### FE_18 — Upload listing image
 
+- [x] Backend implemented.
+
 - **Feature_id:** FE_18
 - **Name:** Request image upload
 - **Role:** Agent, Admin (listing owner)
 - **Depend on:** FE_13 (existing listing), S3 media bucket
 - **Flow:**
-  1. Owner selects an image in `/dashboard/listings/{id}/edit`; client checks type (`jpeg`/`png`/`webp`) and size (≤ 15 MB) before upload.
+  1. Owner selects an image in `/dashboard/listings/{id}/edit`; client checks type (`jpeg`/`png`) and size (up to 5 MiB) before upload.
   2. Client calls `POST /listings/{id}/images` with `{ contentType, sizeBytes }` and the bearer token.
   3. Server verifies ownership, checks the 30-image listing limit, inserts a `pending` `listing_images` row, and generates a presigned `PUT` URL for key `listings/{listingId}/{imageId}.{ext}`.
   4. Server returns `201` with `{ imageId, uploadUrl, method, headers, expiresAt }`.
@@ -377,26 +481,9 @@ Current implementation status: `FE_01`–`FE_08` are implemented by the backend/
   - Non-owner → `403 NOT_OWNER`; missing listing → `404 LISTING_NOT_FOUND`; missing/invalid token → `401`.
   - Upload exceeds the presigned policy → `413 PAYLOAD_TOO_LARGE`.
 
-### FE_19 — Image labeling and moderation
-
-- **Feature_id:** FE_19
-- **Name:** Automatic image labeling and moderation
-- **Role:** Agent, Admin (listing owner; processing is automatic)
-- **Depend on:** FE_18 (uploaded object and `pending` image row), S3 event notification, Rekognition
-- **Flow:**
-  1. S3 sends an `ObjectCreated` event for keys under `listings/` to the ingester Lambda.
-  2. Ingester decodes/validates the key, reads the object metadata, and calls Rekognition `DetectLabels` and `DetectModerationLabels`.
-  3. If moderation confidence meets the block threshold, ingester deletes the S3 object, marks the image `rejected`, and stores a generic rejection reason.
-  4. Otherwise, in one transaction it stores labels in `image_labels`, marks the image `ready`, and records dimensions/processing timestamp.
-  5. Owner sees image status and label chips after the frontend polls `GET /listings/{id}` (or calls the complete endpoint after 60 seconds).
-- **Exception Flow:**
-  - Duplicate S3 events are idempotent: if the image is already `ready`/`rejected`, the handler returns immediately.
-  - S3 delete failure on a rejected image leaves the row `pending` for retry.
-  - Async invocation retries twice; persistent failures go to the dead-letter queue.
-  - Rekognition errors cause retries; rejected images are still shown to the owner with a generic reason.
-  - Frontend polling stops after 60 seconds and falls back to `POST /listings/{id}/images/{imageId}/complete`.
-
 ### FE_20 — Manage listing images
+
+- [x] Backend implemented.
 
 - **Feature_id:** FE_20
 - **Name:** Complete, reorder, and remove listing images
@@ -414,6 +501,8 @@ Current implementation status: `FE_01`–`FE_08` are implemented by the backend/
 
 ### FE_21 — Seller dashboard
 
+- [x] Backend implemented.
+
 - **Feature_id:** FE_21
 - **Name:** Seller dashboard and own listings
 - **Role:** Agent, Admin
@@ -430,7 +519,37 @@ Current implementation status: `FE_01`–`FE_08` are implemented by the backend/
   - Database failure → `500 INTERNAL_ERROR`.
   - Current implementation note: backend `GET /me/listings` is implemented; the dashboard UI still shows account info and a listing-tools placeholder.
 
+## Admin — Administration APIs
+
+Account, listing, and image administration APIs are implemented. The contracts are documented in [API.md](API.md#admin-account-management) and [listing management](API.md#admin-listing-management).
+
+| Proposed API | Purpose | Main input | Success response  Status |
+| --- | --- | --- | --- | --- |
+| `GET /admin/users` | List, search, and filter accounts. | Query `q`, `role`, `status`, `cursor`, `limit` | `200` accounts and `nextCursor` | ☑ Implemented |
+| `GET /admin/users/{id}` | Inspect an account before changing access or status. | Account ID | `200` administrative profile | ☑ Implemented |
+| `PATCH /admin/users/{id}/role` | Grant Agent access or change an account role. | `{ role, reason }`, role in `user`, `agent`, `admin` | `200` updated profile | ☑ Implemented |
+| `PATCH /admin/users/{id}/status` | Disable or reactivate an account. | `{ status, reason }`, status in `active`, `disabled` | `200` updated profile | ☑ Implemented |
+| `GET /admin/listings` | Find listings across all owners for review. | Query `status`, `ownerId`, `q`, `cursor`, `limit` | `200` listings and `nextCursor` | ☑ Implemented |
+| `POST /admin/listings/{id}/archive` | Remove a published listing from public view for moderation. | `{ reason }` | `200` archived listing | ☑ Implemented |
+| `POST /admin/listings/{id}/unarchive` | Return an archived listing to draft for its owner to review and republish. | `{ reason }` | `200` draft listing | ☑ Implemented |
+| `GET /admin/images` | Find images by status or listing for troubleshooting and moderation. | Query `status`, `listingId`, `cursor`, `limit` | `200` images and `nextCursor` | ☑ Implemented |
+| `GET /admin/images/{imageId}` | Inspect labels, status, and the source image when available on S3. | Image ID | `200` image details | ☑ Implemented |
+| `POST /admin/images/{imageId}/reprocess` | Request another analysis of an available image. | `{ reason }` | `202` processing request accepted | ☑ Implemented |
+| `PATCH /admin/images/{imageId}/moderation` | Record a manual approval or rejection. | `{ decision, reason }`, decision in `approve`, `reject` | `200` updated image | ☑ Implemented |
+
+Rules to implement with these APIs
+
+- Every `/admin/*` API checks the current database role. Administrative profiles expose account management fields and exclude password hashes and tokens. Return `401` for invalid sessions, `403` for insufficient permissions, `404` for missing IDs, and `400` for invalid input.
+- Role changes and account disabling must be consistent with session revocation. The implementation prevents demoting or disabling the last active Admin through a serialized transactional check, returning `409 LAST_ACTIVE_ADMIN` on a conflict.
+- Bootstrap the first Admin through database administration tooling. Public registration always creates a `user`. Manual database updates currently support demo account promotion.
+- Unarchive accepts an `archived` listing and returns it to `draft`. Soft-deleted listings return `404`. This uses the existing three states. The owner checks the listing and invokes publish to make it public again.
+- Rejected source objects are retained in the private media bucket for Admin review. Public details include only ready images. Owners can inspect processing status and rejection reasons, while rejected/pending images have no media URL. Admin detail issues a private GET URL valid for 300 seconds when the source exists.
+- Reprocessing records a generation UUID and pending state before asynchronous Lambda delivery. Retry after a delivery failure reuses that generation. Version checks and row locks prevent duplicate work or stale jobs from overwriting a manual decision.
+- Image decisions and reprocessing requests are recorded in `image_admin_audit` by migration `0003_image_moderation.sql`. Missing source files return `409 IMAGE_SOURCE_MISSING` for approval or reprocessing. Rejection can still be recorded for a missing source.
+
 ### FE_22 — Admin user and role management
+
+- [x] Backend implemented.
 
 - **Feature_id:** FE_22
 - **Name:** User role and account management
@@ -446,18 +565,21 @@ Current implementation status: `FE_01`–`FE_08` are implemented by the backend/
   - Unknown user → `404`.
   - Invalid role/status or malformed body → `400 VALIDATION_FAILED`.
   - Database failure → `500 INTERNAL_ERROR`.
-  - Current status: the promotion/disable admin API is planned; promotion is currently done by seed script or direct DB update.
+  - Account list/detail and role/status changes are implemented. Each actual change revokes sessions and writes an audit record. Concurrent changes preserve the last active Admin. See the account contract in API.md.
 
 ### FE_23 — Admin moderation and recovery
+
+- [x] Admin listing search, archive, and recovery to draft implemented.
+- [x] Admin image review, manual decisions, and asynchronous reprocessing implemented.
 
 - **Feature_id:** FE_23
 - **Name:** Content moderation and listing recovery
 - **Role:** Admin
 - **Depend on:** FE_11 (listing detail), FE_17 (archive state), FE_19 (image moderation)
 - **Flow:**
-  1. Admin opens a listing or moderation view and can view drafts and rejected images.
-  2. Admin reviews a rejected image and either keeps the rejection or overrides/re-processes it.
-  3. Admin can restore an archived listing through the admin-only unarchive transition (`archived` → previous public state).
+  1. Admin opens a listing or moderation view and inspects drafts and image records, including rejected images when the source file is available.
+  2. Admin records a decision or requests reprocessing. Approving or reprocessing requires an available source file; a missing source returns `409 IMAGE_SOURCE_MISSING`.
+  3. Admin restores an archived listing to draft through the admin-only unarchive API (`archived` → `draft`).
   4. Server checks the caller has role `admin`, updates the listing/image state, and returns the updated resource.
   5. Owner sees the restored listing/image on their next refresh.
 - **Exception Flow:**
@@ -465,7 +587,72 @@ Current implementation status: `FE_01`–`FE_08` are implemented by the backend/
   - Missing listing/image → `404 LISTING_NOT_FOUND` or `404 IMAGE_NOT_FOUND`.
   - Unarchive from a non-archived state → `409 INVALID_STATE_TRANSITION`.
   - Database/S3 failure → `500 INTERNAL_ERROR`.
-  - Current status: admin moderation and unarchive endpoints are planned; the operational runbook describes manual override/re-run steps.
+  - Current status: listing and image administration are implemented. AWS invocation, permissions, and networking require deployment verification.
+
+### Account and listing administration implementation
+
+- Apply `database/migrations/0001_account_admin_audit.sql` with the existing migration runner before calling role/status mutations. The baseline schema remains unchanged for existing databases.
+- List/detail responses expose account management fields and exclude secrets. Lists use a descending UUID cursor, default limit 20, maximum 100, and literal case-insensitive search over email/display name.
+- Each actual role/status change increments the target token version, revokes all refresh tokens, and inserts an audit row in one transaction. Repeated requests for the current value return the profile without another change.
+- Mutations acquire transaction advisory lock `4922`, lock and recheck the acting Admin and target, and preserve the last active Admin. Self-demotion or self-disabling is permitted when another active Admin exists.
+- Existing owner mutation routes continue to check ownership. A demoted owner can still modify their existing listings while active. Creating listings and listing owned properties require Agent/Admin access.
+- Apply migration `0002_listing_admin_audit.sql` for Admin archive/unarchive. Listing changes lock and recheck the Admin account and lock the listing, then commit status and audit together. Missing or soft-deleted listings return `404`, invalid states return `409`. Unarchive returns the listing to draft and preserves its owner and publication timestamp.
+- Admin listing search supports literal text matching, owner/status filters, and descending UUID cursor pagination. It returns draft, published, and archived listings while excluding soft-deleted rows.
+- `test/admin-users.test.js` includes validation tests and opt-in PostgreSQL integration coverage for normal/versioned routes, authorization, filters, pagination, session revocation, audit rollback, and concurrent changes. Run `RUN_ADMIN_DB_TESTS=1 node --test test/admin-users.test.js` against a disposable PostgreSQL database configured through `PG*` and `DB_*`. The suite creates and drops its own schema. AWS verification remains pending.
+
+## Automated processing and cloud operations
+
+System entry points for event triggers and deployment
+
+| Entry point | Caller | Purpose | Status |
+| --- | --- | --- | --- |
+| `GET /health` | Health checker or operator | Check API responsiveness. RDS connectivity requires a separate check. | ☑ Implemented |
+| `ingester.handler` | S3 `ObjectCreated` events with prefix `listings/` | Call Rekognition and update images and labels in RDS. | ☑ Implemented, AWS deployment and trigger verification pending |
+| `migrate.handler` | Deployment workflow or operator | Apply migrations or report migration status. | ☑ Handler and workflow implemented, Learner Lab execution verification pending |
+
+### FE_19 — Image labeling and moderation
+
+- [x] Image processing code implemented.
+- [ ] AWS integration verified.
+
+- **Feature_id:** FE_19
+- **Name:** Automatic image labeling and moderation
+- **Role:** Agent, Admin (listing owner; processing is automatic)
+- **Depend on:** FE_18 (uploaded object and `pending` image row), S3 event notification, Rekognition
+- **Flow:**
+  1. S3 sends an `ObjectCreated` event for keys under `listings/` to the ingester Lambda.
+  2. Ingester decodes/validates the key, reads the object metadata, and calls Rekognition `DetectLabels` and `DetectModerationLabels`.
+  3. If moderation confidence meets the block threshold, ingester retains the private source, marks the image `rejected`, and records a reason and processing timestamp.
+  4. Otherwise, in one transaction it stores labels in `image_labels`, marks the image `ready`, and records the processing timestamp. Image dimensions remain nullable until dimension extraction is implemented.
+  5. Owner sees image status and label chips after the frontend polls `GET /listings/{id}` (or calls the complete endpoint after 60 seconds).
+- **Exception Flow:**
+  - The worker locks the listing and image while analyzing and updating labels/status. Completed images, manual decisions, and stale generation events are skipped. Concurrent processing is covered by PostgreSQL integration tests.
+  - A missing source becomes `rejected`; transient S3 or Rekognition errors roll back the transaction for retry.
+  - Async retry and dead-letter handling depend on AWS configuration and still require deployment verification.
+  - Rekognition failures are retried according to Lambda configuration. Rejection reasons are stored and exposed to the owner and Admin.
+  - Planned frontend behavior: polling stops after 60 seconds and falls back to `POST /listings/{id}/images/{imageId}/complete`.
+
+### Image moderation implementation and AWS setup
+
+- Apply migration `0003_image_moderation.sql` before using image processing or the image Admin APIs. It adds generation tokens, review fields, reprocess request time, and an audit table. Existing image rows receive generation UUIDs automatically.
+- Upload validation accepts JPEG and PNG up to 5 MiB, matching the current Rekognition `Image.Bytes` calls. `MAX_IMAGE_BYTES` can lower the limit. Dimensions remain nullable until image dimension extraction is implemented.
+- Set `IMAGE_INGESTER_FUNCTION_NAME` on the API Lambda to the deployed function using `ingester.handler`. Grant its existing execution role permission to invoke that function and provide network access to the Lambda API. Configure S3, Rekognition, RDS access, retries, and a failed-event destination for the ingester.
+- Reprocess sends `{ imageId, processingVersion }` with asynchronous invocation. A `202` response confirms delivery acceptance. A delivery failure returns `503 IMAGE_PROCESSOR_UNAVAILABLE` and leaves the pending generation available for retry through the same endpoint. Monitor failed events and retry if automatic delivery is exhausted.
+- Retain source files in a private media bucket to support review. Restrict direct bucket/CDN access to pending/rejected files. Previously issued signed URLs remain usable until expiry, so short URL lifetimes and storage access configuration matter when removing access.
+- Approve/reprocess checks source existence and supported metadata. Legacy rejected images already deleted from S3 need a new upload. Reject records a decision without deleting the source. Owners can still explicitly delete their images.
+- Tests exercise PostgreSQL state/audit transactions, authorization, duplicate and stale jobs, concurrent automatic/manual moderation, and public visibility with mocked S3, Rekognition, and Lambda delivery. Real AWS verification remains pending.
+
+### Email and account completion
+
+Registration, password recovery, password reset, and email verification APIs have token handling. SES email delivery remains to be implemented to complete the user flows. `SES_FROM_EMAIL` currently suppresses development token logging. A resend-verification API can follow once delivery and rate limiting are available.
+
+### Proposed implementation order
+
+1. Apply the account audit migration and verify Admin account management and Agent promotion in Learner Lab.
+2. Complete image upload validation and the S3 → Lambda → Rekognition → RDS workflow on AWS, including image visibility checks.
+3. Verify listing/image administration, private source retention, and asynchronous reprocessing delivery in Learner Lab.
+4. Import curated location data, connect autocomplete to the frontend, and add email delivery subject to Learner Lab permissions.
+5. Test posting, images, radius search, price/area filters, and details in Learner Lab and save report evidence.
 
 ## Supporting backend behavior
 
@@ -501,10 +688,11 @@ Current implementation status: `FE_01`–`FE_08` are implemented by the backend/
 | `NODE_ENV` | `development` |
 | `PORT` | `3001` (local server) |
 | `AWS_REGION` / `AWS_DEFAULT_REGION` | `us-east-1` (S3 and Rekognition clients) |
-| `MEDIA_BUCKET` | Required for image upload, presigning, and image processing |
+| `MEDIA_BUCKET` | Required private bucket for image upload, review, and processing |
+| `IMAGE_INGESTER_FUNCTION_NAME` | Required on the API Lambda for asynchronous reprocessing |
 | `MEDIA_PUBLIC_BASE_URL` | Optional public/CDN base URL for media; otherwise presigned GET URLs are generated |
 | `MEDIA_UPLOAD_TTL_SECONDS` | `300` |
-| `MAX_IMAGE_BYTES` | `15728640` (15 MiB) |
+| `MAX_IMAGE_BYTES` | `5242880` (5 MiB hard maximum, configurable lower) |
 | `MAX_IMAGES_PER_LISTING` | `30` |
 | `REKOGNITION_MIN_CONFIDENCE` | `75` |
 | `MODERATION_MIN_CONFIDENCE` | `60` |
@@ -525,5 +713,6 @@ The database pool connects directly to the configured RDS PostgreSQL/PostGIS end
 - `npm run dev` in `backend/` runs `node --watch app.js`; `npm start` runs `node app.js` on `PORT` (default `3001`).
 - `npm run build` runs `node --check` on the entry points and every `src/**/*.js` file.
 - `npm test` runs `node --test` against `test/`.
+- Set `RUN_LOCATION_DB_TESTS=1` to include the location endpoint integration tests. Point both `PG*` connection variables (test setup) and `DB_*` variables (application pool) at the same disposable PostgreSQL/PostGIS database, with `DB_SSL=false` for local Docker. These tests create and remove an isolated schema and require PostGIS extension access.
 - `npm run db:migrate`, `db:init`, and `db:status` use `src/db/migrate.js`.
 - Docker Compose starts PostgreSQL/PostGIS, mounts `database/schema.sql`, and runs `npm run db:migrate` before starting the dev server.

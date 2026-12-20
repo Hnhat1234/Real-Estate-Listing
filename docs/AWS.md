@@ -67,7 +67,7 @@ Stack dependencies: `NetworkStack` → `DataStack` → `ApiStack`; `AuthStack` a
 3. Browser uploads directly to S3.
 4. The media bucket sends `s3:ObjectCreated:*` notifications to the ingester Lambda for object keys starting with `listings/`.
 5. Ingester calls `DetectLabels` and `DetectModerationLabels`.
-6. If moderation confidence ≥ `MODERATION_BLOCK_THRESHOLD`, the image is marked `rejected`, the object is deleted, and the listing is flagged for review. Otherwise labels are written to `image_labels` and the image becomes `ready`.
+6. If moderation confidence ≥ `MODERATION_BLOCK_THRESHOLD`, the image is marked `rejected`, the private source is retained for Admin review. Otherwise labels are written to `image_labels` and the image becomes `ready`.
 7. The frontend polls `GET /listings/{id}` (or refreshes) to see labels.
 
 ### Search
@@ -97,7 +97,7 @@ No wildcard `Action: "*"` or `Resource: "*"` in application roles. Presigned URL
 - Encryption at rest: SSE-S3 by default; SSE-KMS if per-object audit is required.
 - Media bucket key names are UUIDs; no user-controlled path segments.
 - API Gateway throttling per route, with stricter limits on auth routes.
-- Upload allowlist: `image/jpeg`, `image/png`, `image/webp`; max 15 MB enforced by presigned policy.
+- Upload allowlist: `image/jpeg`, `image/png`; max 5 MiB validated before presigning and during processing.
 - Passwords: scrypt with `N=16384, r=8, p=1`, 16-byte salt; minimum 12 characters. Login lockout after 5 failures for 15 minutes.
 - JWT signing key: 256-bit random value in Secrets Manager, rotated with overlapping `kid`s; access tokens expire in 15 minutes.
 - Refresh tokens: opaque, only SHA-256 hashes stored, rotated on use, reuse revokes the session family.

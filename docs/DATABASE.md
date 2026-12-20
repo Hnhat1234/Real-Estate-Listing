@@ -242,7 +242,7 @@ Keep labels in a table (not JSONB) so search can join on `name` and so per-label
 
 ### `locations`
 
-A curated lookup for autocomplete, refreshed by a seed script, not user-generated.
+A curated lookup for the implemented public `GET /locations/suggest` endpoint, separate from user-generated listings. The baseline schema already creates this table, so the endpoint requires no new migration. A curated dataset and import script are not included yet; the table must be populated before real location suggestions are available. Store points as WGS84 longitude/latitude; the API projects them to numeric `lat` and `lng` fields.
 
 ```sql
 CREATE TABLE locations (
@@ -389,3 +389,23 @@ For `distance` sort, the cursor carries `distance_m` rounded to 3 decimals plus 
 - `one_time_tokens` are deleted 24 hours after `expires_at`.
 - RDS automated backups: 7 days (dev), 14 days (prod); PITR enabled.
 - `pg_stat_statements` enabled in the parameter group for slow-query review.
+
+## Account administration audit
+
+Migration `database/migrations/0001_account_admin_audit.sql` adds `account_admin_audit` to existing and fresh databases. Run the migration runner after schema initialization. Rows record `actor_id`, `user_id`, `field` (`role` or `status`), `previous_value`, `new_value`, `reason`, `request_id`, and `created_at`. Account IDs reference `users`. An index on `(user_id, created_at DESC)` supports account history lookup.
+
+Admin account mutations hold transaction advisory lock `4922`, then lock and revalidate the acting Admin and target user. Role/status changes, token-version increments, refresh-token revocation, and audit insertion commit together. Requests that leave the value unchanged return without another audit record. The last active Admin cannot be demoted or disabled through these APIs.
+
+## Listing administration audit
+
+Migration `0002_listing_admin_audit.sql` adds `listing_admin_audit`. It records `actor_id`, `listing_id`, `previous_status`, `new_status`, `reason`, `request_id`, and `created_at`. The actor and listing reference their existing tables. A check constraint permits the administrative transitions `published` to `archived` and `archived` to `draft`. An index on `(listing_id, created_at DESC)` supports listing history lookup.
+
+Administrative transitions hold a shared row lock on the acting Admin account and an update lock on the listing. Access is rechecked inside the transaction. State and audit commit together or roll back together. Archive/unarchive never clears `deleted_at`, changes ownership, or deletes images. Soft-deleted listings return `404`. The existing baseline remains unchanged, and the migration runner applies the new table to existing databases.
+
+## Image moderation state and audit
+
+Migration `0003_image_moderation.sql` extends `listing_images` with `processing_version` (UUID generated for existing and new rows), `reprocess_requested_at`, `moderation_decision`, `moderation_reason`, `moderated_by`, and `moderated_at`. Manual decisions are `approve` or `reject`; automatic processing retains the three existing image states. Reprocessing resets the image to pending with a new generation and clears the manual decision and labels. Retrying a pending reprocess request reuses its generation.
+
+`image_admin_audit` records actor, image ID, listing ID, action, previous/new image status, reason, generation, request ID, and time. The image ID is retained without a foreign key so that deleting an image preserves its audit trail. The listing and actor reference their existing tables. An index on image ID and timestamp supports history lookup.
+
+Workers and Admin mutations lock the listing before the image and update state transactionally. Workers skip completed images, manual decisions, and stale generations. An Admin holds its account row under a shared lock while applying a decision. Rejected sources are retained in private S3 storage for review. Explicit image deletion still removes the source and image row.

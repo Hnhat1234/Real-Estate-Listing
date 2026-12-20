@@ -70,6 +70,70 @@ Access token claims:
 | `GET` | `/me` | bearer | Current user profile |
 | `GET` | `/me/listings` | agent | Listings owned by the caller |
 
+## Admin account management
+
+The following endpoints are implemented under `/admin/users` and `/v1/admin/users`. They use the existing Express authentication middleware and require an active `admin` account. The role is read from the database. Apply `database/migrations/0001_account_admin_audit.sql` before using mutations.
+
+| Method | Path | Purpose | Success |
+| --- | --- | --- | --- |
+| `GET` | `/admin/users` | Search and paginate accounts | `200` |
+| `GET` | `/admin/users/{id}` | Read one account | `200` |
+| `PATCH` | `/admin/users/{id}/role` | Change role with an administrative reason | `200` |
+| `PATCH` | `/admin/users/{id}/status` | Disable or reactivate an account with a reason | `200` |
+
+Account responses contain `id`, `email`, `displayName`, `role`, `status`, `emailVerified`, `createdAt`, and `updatedAt`. Password hashes, token versions, and session tokens are excluded.
+
+`GET /admin/users` accepts optional `q` (case-insensitive literal substring of email/display name, at most 200 characters), `role` (`user`, `agent`, `admin`), `status` (`active`, `disabled`), `limit` (1-100, default 20), and `cursor`. Parameters must occur once and unknown parameters are rejected. Results are ordered by UUID descending and returned as `{ data: [account], nextCursor }`. Preserve the filters when following `nextCursor`. An empty or final page has `nextCursor: null`.
+
+Role changes accept `{ "role": "agent", "reason": "Approved to post listings" }`. Status changes accept `{ "status": "disabled", "reason": "Account under review" }` or status `active`. A trimmed reason of 1-1000 characters is required. Unknown fields and invalid values return `400 VALIDATION_FAILED`. Malformed user IDs return `400`; missing users return `404 USER_NOT_FOUND`.
+
+A changed value increments `token_version`, revokes every refresh token for the target, and writes an `account_admin_audit` row in one transaction. Existing sessions must sign in again, including after reactivation. Retrying a change to the current value returns the profile without further revocation or audit entries. Bootstrap the first Admin through database administration tooling.
+
+Mutations serialize with transaction advisory lock `4922` and recheck the acting Admin under lock. Demoting or disabling the last active Admin returns `409 LAST_ACTIVE_ADMIN`. Self-demotion and self-disabling are allowed when another active Admin exists. Every route returns `401` for an invalid session and `403` for an authenticated caller without Admin access. A disabled account returns `403 ACCOUNT_DISABLED`.
+
+Account role changes preserve the existing listing ownership rules. Creating a new listing and calling `/me/listings` require Agent/Admin access. Existing owner mutation routes currently check ownership, so a demoted owner can still modify their existing listings while their account is active.
+
+## Admin listing management
+
+These APIs require an active Admin and are available at `/admin/listings` and `/v1/admin/listings`. Apply migration `0002_listing_admin_audit.sql` before invoking state changes.
+
+| Method | Path | Purpose | Success |
+| --- | --- | --- | --- |
+| `GET` | `/admin/listings` | Search listings across all owners and live states | `200` |
+| `POST` | `/admin/listings/{id}/archive` | Take a published listing out of public view | `200` |
+| `POST` | `/admin/listings/{id}/unarchive` | Return an archived listing to draft | `200` |
+
+The list accepts optional `q` (literal case-insensitive substring of title, description, address line, or city, up to 200 characters), `ownerId` (UUID), `status` (`draft`, `published`, `archived`), `limit` (1–100, default 20), and `cursor`. Unknown, repeated, or invalid query parameters return `400 VALIDATION_FAILED`. Results exclude soft-deleted listings and are ordered by UUID descending. Responses are `{ data: [listing], nextCursor }`. Keep the same filters when following the cursor.
+
+Administrative listing summaries contain `id`, `ownerId`, `title`, `description`, `propertyType`, `status`, `priceAmount`, `currency`, `areaSqm`, `city`, `country`, `createdAt`, `updatedAt`, and `publishedAt`. For full details, the existing `GET /listings/{id}` allows an Admin to view a live listing in any state.
+
+Both mutations accept `{ "reason": "Listing requires review" }`, with a trimmed reason of 1–1000 characters and no extra fields. Archive requires `published` and transitions to `archived`. Unarchive requires `archived` and transitions to `draft`, allowing the owner to review the property and use the regular publish API. Both return the updated administrative listing summary. Ownership, images, and the original publication timestamp are preserved.
+
+Malformed IDs or input return `400`; missing or soft-deleted listings return `404 LISTING_NOT_FOUND`. An invalid transition, including repeating a completed transition, returns `409 INVALID_STATE_TRANSITION`. Invalid sessions return `401`; authenticated callers without Admin access return `403`.
+
+Mutations recheck and hold the acting Admin's account access under a database row lock, then lock the listing. The status update and `listing_admin_audit` insertion commit in one transaction. The audit contains actor, listing, previous/new status, reason, request ID, and timestamp. Concurrent identical archive requests produce one successful transition and one `409`, with one audit entry. Returning a listing to draft keeps it outside public search until its owner publishes it again.
+
+## Admin image moderation
+
+Apply migration `0003_image_moderation.sql`. These routes require an active Admin and are mounted at both `/admin/images` and `/v1/admin/images`.
+
+| Method | Path | Purpose | Success |
+| --- | --- | --- | --- |
+| `GET` | `/admin/images` | List images by optional status/listing with cursor pagination | `200` |
+| `GET` | `/admin/images/{imageId}` | View labels, moderation fields and a short-lived source URL | `200` |
+| `POST` | `/admin/images/{imageId}/reprocess` | Request another Rekognition analysis | `202` |
+| `PATCH` | `/admin/images/{imageId}/moderation` | Manually approve or reject an image | `200` |
+
+List query fields are `status` (`pending`, `ready`, `rejected`), `listingId` (UUID), `limit` (1-100, default 20), and `cursor`. Unknown/repeated fields are rejected. Soft-deleted listings are excluded. The response is `{ data: [image], nextCursor }`, ordered by UUID descending. List items contain image/listing IDs, status, type/size/dimensions, generation, and moderation timestamps, actor, and reason. Detail additionally loads labels and returns `sourceAvailable` plus `url` (private signed GET, 300 seconds, or null when missing).
+
+Manual moderation accepts `{ "decision": "approve", "reason": "Reviewed by administrator" }` with decision `approve` or `reject`. Reprocess accepts `{ "reason": "Analyze again" }`. Reasons are trimmed, required, and limited to 1000 characters. Both return `{ imageId, status, processingVersion }`. Approve sets `ready`, reject sets `rejected`, and reprocess sets `pending` and clears the previous manual decision and labels.
+
+Approval and reprocessing require a source object on S3 and supported JPEG/PNG metadata within the 5 MiB limit. Missing sources return `409 IMAGE_SOURCE_MISSING`; unsupported sources return `409 INVALID_IMAGE_SOURCE`. Manual rejection remains available for a missing source. Invalid IDs/payloads return `400`, inaccessible or missing image records return `404 IMAGE_NOT_FOUND`, invalid sessions return `401`, and non-Admin callers return `403`.
+
+Reprocess delivers `{ imageId, processingVersion }` to `IMAGE_INGESTER_FUNCTION_NAME` through Lambda asynchronous invocation. A delivery/configuration failure returns `503 IMAGE_PROCESSOR_UNAVAILABLE`. The pending generation and audit remain durable, and retrying the same endpoint resends the same generation without another audit entry. `202` confirms delivery acceptance, with completion observed through image detail. Configure Lambda retries and a failed-event destination for processing failures.
+
+Image mutations and audit insertion commit together. Row locks and generation checks ensure that a delayed or duplicate worker cannot overwrite a manual decision. Sources rejected by the current worker or Admin are retained privately for review. Existing sources deleted by older code require another upload. Public listing details contain only ready images. Owner responses can show other statuses and reasons with null URLs. Review URLs are issued by the Admin detail endpoint. Previously issued signed URLs remain valid until expiration.
+
 ## Error response
 
 Every non-2xx response:
@@ -255,7 +319,7 @@ GET /v1/listings?lat=10.78&lng=106.70&radiusKm=5&minPrice=100000&maxPrice=400000
 
 ## `GET /listings/{id}`
 
-Returns the full listing including `images` (ordered by `position`), each with `id`, `url`, `status` (`pending`/`ready`/`rejected`), `width`, `height`, and `labels` (`[{ name, confidence }]`). Drafts are visible only to their owner and admins; otherwise 404.
+Returns the full listing including `images` (ordered by `position`), each with `id`, `url`, `status` (`pending`/`ready`/`rejected`), `width`, `height`, and `labels` (`[{ name, confidence }]`). Drafts are visible only to their owner and admins; otherwise 404. Public callers receive only ready images; owner/Admin details can include other image statuses with null URLs.
 
 ## `POST /listings`
 
@@ -311,11 +375,22 @@ Partial update; only fields present are changed. `status` cannot be set directly
 3. S3 event triggers the ingester; the image moves `pending` → `ready` or `rejected`.
 4. If the S3 event has not arrived within 60 seconds, the client calls `POST .../images/{imageId}/complete`, which checks S3 `HeadObject` and processes synchronously.
 
-Limits: 30 images per listing, 15 MB per image, `image/jpeg|png|webp`. Exceeding limits returns `403 IMAGE_LIMIT_REACHED` or `400 VALIDATION_FAILED`.
+Limits: 30 images per listing, 5 MiB per image, `image/jpeg|png`. Exceeding limits returns `403 IMAGE_LIMIT_REACHED` or `400 VALIDATION_FAILED`.
 
 ## `GET /locations/suggest`
 
-`?q=dist&limit=10` → up to 10 matches from a `locations` lookup table (city/state/country), ranked by prefix match then population. Returns `{ "data": [{ "city", "state", "country", "lat", "lng" }] }`.
+Public endpoint, also available at `/v1/locations/suggest`. Example: `?q=dist&limit=10`.
+
+| Query | Rules |
+| --- | --- |
+| `q` | Required string, trimmed, 1-200 characters. |
+| `limit` | Optional integer from 1 to 20; defaults to 10. |
+
+Search matches literal text within city, state, or country code, ignoring case. Prefix matches come first, followed by population descending (nulls last). Ties are ordered by city, state, country, and row ID. Accents are not normalized; `%` and `_` are literal characters.
+
+Returns `200` with `{ data: [{ city, state, country, lat, lng }] }`. Coordinates are numeric WGS84 latitude and longitude; `state` can be null. No matches, including an empty lookup table, returns `{ "data": [] }`. Invalid, unknown, or repeated query parameters return `400 VALIDATION_FAILED` using the standard error envelope.
+
+The implementation reads the existing `locations` table. A curated dataset and import script are still pending; the endpoint does not call an external geocoding service.
 
 ## `GET /me`
 
@@ -652,8 +727,8 @@ JSON Schema draft-04 (the format used by API Gateway REST API models), one self-
   "additionalProperties": false,
   "required": ["contentType", "sizeBytes"],
   "properties": {
-    "contentType": { "type": "string", "enum": ["image/jpeg", "image/png", "image/webp"] },
-    "sizeBytes": { "type": "integer", "minimum": 1, "maximum": 15728640 }
+    "contentType": { "type": "string", "enum": ["image/jpeg", "image/png"] },
+    "sizeBytes": { "type": "integer", "minimum": 1, "maximum": 5242880 }
   }
 }
 ```
@@ -687,7 +762,7 @@ Rules the handler enforces that JSON Schema cannot express:
 - `POST /auth/register` rejects a password equal to `email` or `displayName`.
 - `PATCH /listings/{id}` rejects `status`; publish and archive are separate routes.
 - `PATCH /listings/{id}/images/order` must reference only that listing's images.
-- A listing may have at most 30 images; `sizeBytes` is capped at 15 MiB (`15728640`).
+- A listing may have at most 30 images; `sizeBytes` is capped at 5 MiB (`5242880`).
 - Ownership and role checks run after schema validation.
 
 ## CORS

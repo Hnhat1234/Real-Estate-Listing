@@ -149,3 +149,11 @@ Logs: JSON, 30-day retention in dev, 90 days in prod (export to S3 if longer is 
 ## Tagging
 
 Tag Learner Lab resources with `Project=real-estate-portal` and `Owner=<team>`. The planned CDK stacks also set `Environment=<env>` and `ManagedBy=cdk`.
+
+## Deploying image review and reprocessing
+
+1. Apply migration `0003_image_moderation.sql` and deploy the updated API and image worker together. The image worker uses handler `ingester.handler` with the same database/VPC access as required by the API.
+2. Set `IMAGE_INGESTER_FUNCTION_NAME` on the API Lambda to the worker name or ARN, and `MEDIA_BUCKET` on both functions. Verify the supplied role allows the API to invoke this function and the worker to read S3, call Rekognition, and access RDS. When using private subnets with no NAT, provide the required service endpoints, including the Lambda API for reprocessing delivery.
+3. Keep the media bucket private. Review source URLs are signed for 300 seconds. Pending/rejected sources must be inaccessible through public bucket or CDN policies. New rejections retain their original file for Admin review. Plan retention and cleanup for rejected originals, and account for already-issued URL expiry when revoking access.
+4. Keep the S3 `ObjectCreated` trigger with prefix `listings/`. The worker accepts both S3 events and versioned reprocessing events. Configure retry handling and a failed-event destination, then test duplicate delivery, a manual decision during processing, and a missing source.
+5. A reprocess delivery failure returns `503` with a durable pending generation. Fix the permission/network/configuration issue and retry the same endpoint. After a `202`, inspect image detail and worker logs to confirm completion. AWS deployment and service connectivity remain to be verified.

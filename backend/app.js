@@ -2,6 +2,8 @@ const crypto = require('node:crypto');
 const express = require('express');
 const authRoutes = require('./src/modules/auth/routes');
 const listingRoutes = require('./src/modules/listings/routes');
+const adminRoutes = require('./src/modules/admin/routes');
+const locationRoutes = require('./src/modules/locations/routes');
 
 const app = express();
 
@@ -33,6 +35,10 @@ app.use('/', authRoutes);
 app.use('/v1', authRoutes);
 app.use('/', listingRoutes);
 app.use('/v1', listingRoutes);
+app.use('/', adminRoutes);
+app.use('/v1', adminRoutes);
+app.use('/', locationRoutes);
+app.use('/v1', locationRoutes);
 
 app.use((req, res) => {
   res.status(404).json({

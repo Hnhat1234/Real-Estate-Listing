@@ -1,5 +1,6 @@
 const { isUuid } = require('./src/modules/listings/validation');
 const listings = require('./src/modules/listings/service');
+const { processImage } = require('./src/lib/image-processing');
 
 const IMAGE_KEY_PATTERN =
   /^listings\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.(jpg|jpeg|png|webp)$/i;
@@ -9,6 +10,12 @@ function decodeS3Key(rawKey) {
 }
 
 async function handler(event) {
+  if (event?.imageId !== undefined || event?.processingVersion !== undefined) {
+    if (!isUuid(event.imageId) || !isUuid(event.processingVersion)) {
+      throw new Error('A reprocessing event requires imageId and processingVersion UUIDs.');
+    }
+    return processImage(event.imageId, event.processingVersion);
+  }
   const records = Array.isArray(event?.Records) ? event.Records : [];
   const results = [];
   const failures = [];

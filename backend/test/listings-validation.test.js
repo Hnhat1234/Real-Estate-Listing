@@ -135,6 +135,11 @@ test('image upload and reorder validation enforce limits and uniqueness', () => 
   );
   delete process.env.MAX_IMAGE_BYTES;
 
+  assert.throws(() => validateImageUpload({ contentType: 'image/webp', sizeBytes: 10 }), /contentType/);
+  process.env.MAX_IMAGE_BYTES = '15728640';
+  assert.throws(() => validateImageUpload({ contentType: 'image/png', sizeBytes: 5242881 }), /sizeBytes/);
+  delete process.env.MAX_IMAGE_BYTES;
+
   const imageId = '0192f3a4-5b6c-7d8e-9f01-23456789abce';
   assert.deepEqual(validateReorderImages({ imageIds: [imageId] }), [imageId]);
   assert.throws(() => validateReorderImages({ imageIds: [imageId, imageId] }), /duplicates/);

@@ -8,15 +8,13 @@ const {
 } = require('../../lib/errors');
 const {
   headObject,
-  getObjectBytes,
   deleteObject,
   presignPutUrl,
   resolveMediaUrl,
 } = require('../../lib/s3');
-const { analyzeImage } = require('../../lib/rekognition');
+const { processImage } = require('../../lib/image-processing');
 const { uuidv7 } = require('../../lib/tokens');
 const {
-  CONTENT_TYPE_EXTENSIONS,
   decodeCursor,
   encodeCursor,
 } = require('./validation');
@@ -98,6 +96,7 @@ function serializeImage(row) {
     width: row.width ?? null,
     height: row.height ?? null,
     labels,
+    moderationReason: row.moderation_reason ?? null,
   };
 }
 
@@ -148,9 +147,9 @@ async function getListingRowForOwner(db, listingId, ownerId, { lock = false } = 
   return row;
 }
 
-async function loadListingImages(db, listingId) {
+async function loadListingImages(db, listingId, includePrivate = true) {
   const { rows } = await db.query(
-    `SELECT li.id, li.s3_key, li.status, li.width, li.height,
+    `SELECT li.id, li.s3_key, li.status, li.width, li.height, li.moderation_reason,
             COALESCE(
               json_agg(
                 json_build_object('name', il.name, 'confidence', il.confidence)
@@ -160,23 +159,24 @@ async function loadListingImages(db, listingId) {
             ) AS labels
      FROM listing_images li
      LEFT JOIN image_labels il ON il.image_id = li.id
-     WHERE li.listing_id = $1
+     WHERE li.listing_id = $1 AND ($2::boolean OR li.status = 'ready')
      GROUP BY li.id
      ORDER BY li.position ASC, li.created_at ASC`,
-    [listingId],
+    [listingId, includePrivate],
   );
 
   return Promise.all(
     rows.map(async (row) => {
       const image = serializeImage(row);
-      image.url = await resolveMediaUrl(row.s3_key);
+      if (!includePrivate) delete image.moderationReason;
+      image.url = row.status === 'ready' ? await resolveMediaUrl(row.s3_key) : null;
       return image;
     }),
   );
 }
 
-async function buildListingDetail(db, row) {
-  const images = await loadListingImages(db, row.id);
+async function buildListingDetail(db, row, includePrivate) {
+  const images = await loadListingImages(db, row.id, includePrivate);
   return serializeDetail(row, images);
 }
 
@@ -371,7 +371,7 @@ async function getListingDetail(user, listingId) {
   if (row.status !== 'published' && !isOwner && !isAdmin) {
     throw notFoundError('LISTING_NOT_FOUND', 'Listing not found.');
   }
-  return buildListingDetail(db, row);
+  return buildListingDetail(db, row, isOwner || isAdmin);
 }
 
 function buildSearchFilters(query) {
@@ -715,7 +715,7 @@ function isMissingObjectError(err) {
 
 async function getImageRowById(db, imageId) {
   const { rows } = await db.query(
-    `SELECT id, listing_id, s3_key, status, width, height, content_type, size_bytes
+    `SELECT id, listing_id, s3_key, status, width, height, content_type, size_bytes, moderation_reason
      FROM listing_images
      WHERE id = $1`,
     [imageId],
@@ -731,72 +731,18 @@ async function buildImageResponse(db, imageId) {
     [imageId],
   );
   const image = serializeImage({ ...row, labels: labelsResult.rows });
-  image.url = await resolveMediaUrl(row.s3_key);
+  image.url = row.status === 'ready' ? await resolveMediaUrl(row.s3_key) : null;
   return image;
 }
 
 async function processImageRow(imageRow) {
-  const db = getPool();
-  const { media } = getConfig();
-  const object = await getObjectBytes(imageRow.s3_key);
-  const effectiveType = (object.contentType || imageRow.content_type || '').split(';')[0].trim();
-
-  if (
-    !Object.prototype.hasOwnProperty.call(CONTENT_TYPE_EXTENSIONS, effectiveType) ||
-    object.contentLength > media.maxImageBytes
-  ) {
-    await deleteObject(imageRow.s3_key);
-    await db.query(
-      `UPDATE listing_images SET status = 'rejected', processed_at = now()
-       WHERE id = $1 AND status = 'pending'`,
-      [imageRow.id],
-    );
-    return { status: 'rejected' };
-  }
-
-  const analysis = await analyzeImage(object.bytes);
-  if (analysis.blocked) {
-    await deleteObject(imageRow.s3_key);
-    await db.query(
-      `UPDATE listing_images SET status = 'rejected', processed_at = now()
-       WHERE id = $1 AND status = 'pending'`,
-      [imageRow.id],
-    );
-    return { status: 'rejected' };
-  }
-
-  await withTransaction(async (client) => {
-    for (const label of analysis.labels) {
-      await client.query(
-        `INSERT INTO image_labels (image_id, name, confidence, parent_name, taxonomy_level)
-         VALUES ($1, $2, $3, $4, $5)
-         ON CONFLICT (image_id, name) DO UPDATE
-         SET confidence = EXCLUDED.confidence,
-             parent_name = EXCLUDED.parent_name,
-             taxonomy_level = EXCLUDED.taxonomy_level`,
-        [
-          imageRow.id,
-          label.name,
-          label.confidence,
-          label.parentName,
-          label.taxonomyLevel,
-        ],
-      );
-    }
-    await client.query(
-      `UPDATE listing_images SET status = 'ready', processed_at = now()
-       WHERE id = $1 AND status = 'pending'`,
-      [imageRow.id],
-    );
-  });
-
-  return { status: 'ready' };
+  return processImage(imageRow.id, imageRow.processing_version);
 }
 
 async function processS3ObjectKey(s3Key) {
   const db = getPool();
   const { rows } = await db.query(
-    `SELECT id, listing_id, s3_key, status, content_type
+    `SELECT id, listing_id, s3_key, status, content_type, processing_version
      FROM listing_images
      WHERE s3_key = $1`,
     [s3Key],
@@ -815,7 +761,7 @@ async function completeImageUpload(user, listingId, imageId) {
   await getListingRowForOwner(db, listingId, user.id);
 
   const imageRow = await db.query(
-    `SELECT id, listing_id, s3_key, status, content_type
+    `SELECT id, listing_id, s3_key, status, content_type, processing_version
      FROM listing_images
      WHERE id = $1 AND listing_id = $2`,
     [imageId, listingId],
@@ -834,7 +780,7 @@ async function completeImageUpload(user, listingId, imageId) {
       }
       throw err;
     }
-    await processImageRow(row);
+    await processImage(row.id, row.processing_version);
   }
 
   return buildImageResponse(db, imageId);
