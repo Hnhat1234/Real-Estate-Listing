@@ -10,9 +10,9 @@ Base URL: `https://{api-id}.execute-api.{region}.amazonaws.com/v1` (behind Cloud
 - Field names are `camelCase`.
 - Timestamps are ISO-8601 UTC strings (`2026-12-10T09:30:00Z`).
 - IDs are UUIDv7 strings.
-- Money: `priceAmount` is a JSON number with up to 2 decimals, `currency` is an ISO-4217 code. Sorting and filtering are on `priceAmount`.
+- Money: `priceAmount` is a positive JSON number with up to 2 decimals and a maximum of `999999999999.99`, matching PostgreSQL `numeric(14,2)`. Invalid prices return `400 VALIDATION_FAILED` on create and update. `currency` is an ISO-4217 code. Sorting and filtering are on `priceAmount`.
 - Unknown request fields are rejected (strict validation).
-- List endpoints use opaque cursor pagination, never offset.
+- List endpoints use opaque cursor pagination, never offset. Timestamp cursors retain PostgreSQL microseconds so records within the same millisecond are not skipped. Clients must pass cursors back unchanged.
 - Protected routes require `Authorization: Bearer <access-token>`. A Lambda authorizer validates the token signature, `iss`, `aud`, and `exp`; handlers additionally check that the account is active and the token version matches.
 
 ## Authentication model
@@ -134,6 +134,8 @@ Reprocess delivers `{ imageId, processingVersion }` to `IMAGE_INGESTER_FUNCTION_
 
 Image mutations and audit insertion commit together. Row locks and generation checks ensure that a delayed or duplicate worker cannot overwrite a manual decision. Sources rejected by the current worker or Admin are retained privately for review. Existing sources deleted by older code require another upload. Public listing details contain only ready images. Owner responses can show other statuses and reasons with null URLs. Review URLs are issued by the Admin detail endpoint. Previously issued signed URLs remain valid until expiration.
 
+S3 and Rekognition calls run outside database transactions. Before saving labels and status, the worker locks the current image and checks that it is still pending with the same generation and no manual decision. Admin decisions and new reprocessing requests can complete during analysis; superseded results are discarded. Concurrent workers may repeat AWS analysis, but only the first valid result updates the database.
+
 ## Error response
 
 Every non-2xx response:
@@ -156,7 +158,7 @@ Every non-2xx response:
 | 403 | `FORBIDDEN`, `NOT_OWNER`, `IMAGE_LIMIT_REACHED`, `ACCOUNT_DISABLED` | Authenticated but not allowed |
 | 404 | `LISTING_NOT_FOUND`, `IMAGE_NOT_FOUND` | Resource does not exist or is not visible |
 | 409 | `INVALID_STATE_TRANSITION`, `ALREADY_PUBLISHED`, `EMAIL_ALREADY_REGISTERED` | Conflict with current state |
-| 413 | `PAYLOAD_TOO_LARGE` | Upload larger than the presigned policy allows |
+| 413 | `PAYLOAD_TOO_LARGE` | API JSON request body exceeds 1 MiB; S3 upload failures are separate |
 | 429 | `RATE_LIMITED`, `ACCOUNT_LOCKED` | Throttled or temporarily locked after failed logins |
 | 500 | `INTERNAL_ERROR` | Unhandled; `requestId` correlates with logs |
 
@@ -658,7 +660,7 @@ JSON Schema draft-04 (the format used by API Gateway REST API models), one self-
     "title": { "type": "string", "minLength": 1 },
     "description": { "type": "string" },
     "propertyType": { "type": "string", "enum": ["apartment", "house", "land", "office"] },
-    "priceAmount": { "type": "number", "minimum": 0, "exclusiveMinimum": true, "multipleOf": 0.01 },
+    "priceAmount": { "type": "number", "minimum": 0, "exclusiveMinimum": true, "maximum": 999999999999.99, "multipleOf": 0.01 },
     "currency": { "type": "string", "pattern": "^[A-Z]{3}$" },
     "bedrooms": { "type": "integer", "minimum": 0 },
     "bathrooms": { "type": "number", "minimum": 0 },
@@ -694,7 +696,7 @@ JSON Schema draft-04 (the format used by API Gateway REST API models), one self-
     "title": { "type": "string", "minLength": 1 },
     "description": { "type": "string" },
     "propertyType": { "type": "string", "enum": ["apartment", "house", "land", "office"] },
-    "priceAmount": { "type": "number", "minimum": 0, "exclusiveMinimum": true, "multipleOf": 0.01 },
+    "priceAmount": { "type": "number", "minimum": 0, "exclusiveMinimum": true, "maximum": 999999999999.99, "multipleOf": 0.01 },
     "currency": { "type": "string", "pattern": "^[A-Z]{3}$" },
     "bedrooms": { "type": "integer", "minimum": 0 },
     "bathrooms": { "type": "number", "minimum": 0 },

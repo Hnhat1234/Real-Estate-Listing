@@ -2,6 +2,7 @@ const { randomUUID } = require('node:crypto');
 const { getPool, withTransaction } = require('../../lib/db');
 const { notFoundError, conflictError } = require('../../lib/errors');
 const { assertAdminAccess } = require('./service');
+const { pageById } = require('../../lib/pagination');
 const { lockImage, isMissingObject, validImageMetadata } = require('../../lib/image-processing');
 const s3 = require('../../lib/s3');
 const jobs = require('../../lib/image-jobs');
@@ -28,17 +29,16 @@ async function listImages(query) {
   const limit = add(query.limit + 1);
   const { rows } = await getPool().query(`SELECT i.* FROM listing_images i
     JOIN listings l ON l.id=i.listing_id WHERE ${conditions.join(' AND ')} ORDER BY i.id DESC LIMIT ${limit}`, params);
-  const page = rows.slice(0, query.limit);
-  return {
-    data: page.map(serializeImage),
-    nextCursor: rows.length > query.limit
-      ? Buffer.from(JSON.stringify({ id: page[page.length - 1].id })).toString('base64url') : null,
-  };
+  return pageById(rows, query.limit, serializeImage);
 }
 
 async function sourceMetadata(key) {
-  try { return await s3.headObject(key); }
-  catch (err) { if (isMissingObject(err)) return null; throw err; }
+  try {
+    return await s3.headObject(key);
+  } catch (err) {
+    if (isMissingObject(err)) return null;
+    throw err;
+  }
 }
 
 async function getImage(id) {
@@ -54,16 +54,19 @@ async function getImage(id) {
 }
 
 async function moderateImage(actor, imageId, action, reason, requestId) {
+  if (action !== 'reject') {
+    const { rows } = await getPool().query(`SELECT i.s3_key FROM listing_images i
+      JOIN listings l ON l.id=i.listing_id WHERE i.id=$1 AND l.deleted_at IS NULL`, [imageId]);
+    if (!rows[0]) throw notFoundError('IMAGE_NOT_FOUND', 'Image not found.');
+    const metadata = await sourceMetadata(rows[0].s3_key);
+    if (!metadata) throw conflictError('IMAGE_SOURCE_MISSING', 'Upload the source image again.');
+    if (!validImageMetadata(metadata)) throw conflictError('INVALID_IMAGE_SOURCE', 'The image format or size is unsupported.');
+  }
   const result = await withTransaction(async (client) => {
     const actorResult = await client.query('SELECT role,status,token_version FROM users WHERE id=$1 FOR SHARE', [actor.id]);
     assertAdminAccess(actorResult.rows[0], actor);
     const image = await lockImage(client, imageId);
     if (!image) throw notFoundError('IMAGE_NOT_FOUND', 'Image not found.');
-    if (action !== 'reject') {
-      const metadata = await sourceMetadata(image.s3_key);
-      if (!metadata) throw conflictError('IMAGE_SOURCE_MISSING', 'Upload the source image again.');
-      if (!validImageMetadata(metadata)) throw conflictError('INVALID_IMAGE_SOURCE', 'The image format or size is unsupported.');
-    }
     // Retry a queued job using the same generation after delivery failures.
     if (action === 'reprocess' && image.status === 'pending' && image.reprocess_requested_at) {
       return { imageId, status: 'pending', processingVersion: image.processing_version };

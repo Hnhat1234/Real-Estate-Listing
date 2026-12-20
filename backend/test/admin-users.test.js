@@ -241,7 +241,7 @@ describe('admin account and listing APIs with PostgreSQL', { skip: process.env.R
     assert.equal((await require('../ingester').handler({ imageId: image.id, processingVersion: pending.processing_version })).skipped, true);
   });
 
-  test('automatic moderation and manual approval serialize without losing the Admin decision', async (t) => {
+  test('manual approval completes during image analysis and the stale worker cannot overwrite it', async (t) => {
     mockImageStorage(t);
     const image = await addImage();
     let release;
@@ -253,12 +253,48 @@ describe('admin account and listing APIs with PostgreSQL', { skip: process.env.R
     });
     const worker = require('../src/lib/image-processing').processImage(image.id, image.processing_version);
     await analyzing;
-    const manual = request(admin, 'PATCH', `/admin/images/${image.id}/moderation`, { decision: 'approve', reason: 'Reviewed' });
-    release();
-    assert.equal((await worker).status, 'rejected');
-    assert.equal((await manual).status, 200);
+    try {
+      // NOWAIT fails immediately if analysis still holds an image row lock.
+      await db.query('SELECT id FROM listing_images WHERE id=$1 FOR UPDATE NOWAIT', [image.id]);
+      const manual = await request(admin, 'PATCH', `/admin/images/${image.id}/moderation`, { decision: 'approve', reason: 'Reviewed' });
+      assert.equal(manual.status, 200);
+    } finally {
+      release();
+    }
+    assert.equal((await worker).skipped, true);
     const final = (await db.query('SELECT status,moderation_decision FROM listing_images WHERE id=$1', [image.id])).rows[0];
     assert.deepEqual(final, { status: 'ready', moderation_decision: 'approve' });
+  });
+
+  test('a new reprocessing generation supersedes an analysis already in flight', async (t) => {
+    mockImageStorage(t);
+    const image = await addImage();
+    let release;
+    let entered;
+    const analyzing = new Promise((resolve) => { entered = resolve; });
+    const barrier = new Promise((resolve) => { release = resolve; });
+    const analyze = t.mock.method(require('../src/lib/rekognition'), 'analyzeImage', async () => {
+      entered(); await barrier;
+      return { labels: [{ name: 'Old generation', confidence: 90 }], blocked: false };
+    });
+    t.mock.method(require('../src/lib/image-jobs'), 'enqueueImage', async () => {});
+    const processing = require('../src/lib/image-processing');
+    const oldWorker = processing.processImage(image.id, image.processing_version);
+    await analyzing;
+    let queued;
+    try {
+      await db.query('SELECT id FROM listing_images WHERE id=$1 FOR UPDATE NOWAIT', [image.id]);
+      queued = await request(admin, 'POST', `/admin/images/${image.id}/reprocess`, { reason: 'Use a new generation' });
+      assert.equal(queued.status, 202);
+      assert.notEqual(queued.body.processingVersion, image.processing_version);
+    } finally {
+      release();
+    }
+    assert.equal((await oldWorker).skipped, true);
+    assert.equal((await db.query('SELECT count(*)::int AS n FROM image_labels WHERE image_id=$1', [image.id])).rows[0].n, 0);
+    analyze.mock.mockImplementation(async () => ({ labels: [{ name: 'New generation', confidence: 99 }], blocked: false }));
+    assert.equal((await processing.processImage(image.id, queued.body.processingVersion)).status, 'ready');
+    assert.deepEqual((await db.query('SELECT name FROM image_labels WHERE image_id=$1', [image.id])).rows, [{ name: 'New generation' }]);
   });
 
   test('image audit failure rolls back manual status and generation changes', async (t) => {
@@ -279,6 +315,38 @@ describe('admin account and listing APIs with PostgreSQL', { skip: process.env.R
       await db.query('DROP TRIGGER reject_image_audit ON image_admin_audit');
       await db.query('DROP FUNCTION reject_image_audit()');
     }
+  });
+
+  test('concurrent workers commit one result for the same image generation', async (t) => {
+    mockImageStorage(t);
+    const image = await addImage();
+    t.mock.method(require('../src/lib/rekognition'), 'analyzeImage', async () => ({
+      labels: [{ name: 'Room', confidence: 99 }], blocked: false,
+    }));
+    const { processImage } = require('../src/lib/image-processing');
+    const results = await Promise.all([
+      processImage(image.id, image.processing_version),
+      processImage(image.id, image.processing_version),
+    ]);
+    assert.ok(results.every((result) => result.status === 'ready'));
+    assert.equal(results.filter((result) => result.skipped).length, 1);
+    const labels = await db.query('SELECT name,confidence FROM image_labels WHERE image_id=$1', [image.id]);
+    assert.deepEqual(labels.rows, [{ name: 'Room', confidence: '99.00' }]);
+  });
+
+  test('failed result persistence keeps the pending generation and previous labels intact', async (t) => {
+    mockImageStorage(t);
+    const image = await addImage();
+    await db.query("INSERT INTO image_labels(image_id,name,confidence) VALUES($1,'Previous',90)", [image.id]);
+    t.mock.method(require('../src/lib/rekognition'), 'analyzeImage', async () => ({
+      labels: [{ name: 'Invalid confidence', confidence: 101 }], blocked: false,
+    }));
+    await assert.rejects(require('../src/lib/image-processing').processImage(image.id, image.processing_version),
+      { code: '23514' });
+    const current = (await db.query('SELECT status,processing_version FROM listing_images WHERE id=$1', [image.id])).rows[0];
+    assert.equal(current.status, 'pending');
+    assert.equal(current.processing_version, image.processing_version);
+    assert.deepEqual((await db.query('SELECT name FROM image_labels WHERE image_id=$1', [image.id])).rows, [{ name: 'Previous' }]);
   });
 
   test('public listing detail excludes pending and rejected images', async (t) => {

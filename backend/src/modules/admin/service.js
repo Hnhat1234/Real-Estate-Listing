@@ -1,5 +1,6 @@
 const { getPool, withTransaction } = require('../../lib/db');
 const { forbiddenError, notFoundError, conflictError } = require('../../lib/errors');
+const { pageById } = require('../../lib/pagination');
 
 const PUBLIC_COLUMNS = 'id, email, display_name, role, status, email_verified_at, created_at, updated_at';
 const ADMIN_CHANGE_LOCK = 4922;
@@ -43,11 +44,7 @@ async function listUsers(query) {
   const { rows } = await getPool().query(
     `SELECT ${PUBLIC_COLUMNS} FROM users ${where} ORDER BY id DESC LIMIT ${limit}`, params,
   );
-  const page = rows.slice(0, query.limit);
-  const nextCursor = rows.length > query.limit
-    ? Buffer.from(JSON.stringify({ id: page[page.length - 1].id })).toString('base64url')
-    : null;
-  return { data: page.map(serializeAccount), nextCursor };
+  return pageById(rows, query.limit, serializeAccount);
 }
 
 async function getUser(id) {

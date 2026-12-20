@@ -1,3 +1,4 @@
+const { assertObject, rejectUnknownFields } = require('../../lib/validation');
 const express = require('express');
 const { getConfig } = require('../../lib/config');
 const { getPool, withTransaction } = require('../../lib/db');
@@ -21,19 +22,6 @@ function serializeUser(row) {
     emailVerified: Boolean(row.email_verified_at),
     createdAt: new Date(row.created_at).toISOString(),
   };
-}
-
-function assertObject(body) {
-  if (!body || typeof body !== 'object' || Array.isArray(body)) {
-    throw validationError('Request body must be a JSON object.');
-  }
-}
-
-function rejectUnknownFields(body, allowed) {
-  const unknown = Object.keys(body).filter((key) => !allowed.includes(key));
-  if (unknown.length > 0) {
-    throw validationError(`Unknown field(s): ${unknown.join(', ')}.`);
-  }
 }
 
 function validateEmail(value) {

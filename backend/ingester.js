@@ -1,4 +1,4 @@
-const { isUuid } = require('./src/modules/listings/validation');
+const { isUuid } = require('./src/lib/validation');
 const listings = require('./src/modules/listings/service');
 const { processImage } = require('./src/lib/image-processing');
 

@@ -35,6 +35,9 @@ backend/
 ├── ingester.js               # Lambda entry: S3 ObjectCreated image ingester (Rekognition)
 ├── migrate.js                # Lambda entry: migration handler ({ok, action, results|migrations})
 ├── package.json              # Scripts and dependencies (express, jose, pg, serverless-http, AWS SDK v3)
+├── scripts/
+│   ├── check.js              # Cross-platform syntax checks
+│   └── integration.js        # Isolated Docker/PostGIS test runner and cleanup
 ├── src/
 │   ├── db/
 │   │   └── migrate.js        # Migration loader, runner, status, advisory lock, CLI
@@ -42,11 +45,15 @@ backend/
 │   │   ├── config.js         # Environment parsing (db, jwt, password, login, media, rekognition)
 │   │   ├── db.js             # Lazy pg Pool (max 1) connecting directly to RDS, withTransaction, closePool
 │   │   ├── errors.js         # AppError + validation/invalid-credentials/forbidden/not-found/conflict helpers
+│   │   ├── image-jobs.js     # Versioned asynchronous worker delivery
+│   │   ├── image-processing.js # AWS analysis outside transactions; guarded result persistence
 │   │   ├── jwt.js            # HS256 access token sign/verify with jose
 │   │   ├── password.js       # scrypt hash/verify + dummy verification
+│   │   ├── pagination.js     # Listing cursors and shared Admin pagination
 │   │   ├── rekognition.js    # DetectLabels / DetectModerationLabels wrappers and moderation decision
 │   │   ├── s3.js             # Presigned PUT/GET URLs, HeadObject/GetObject, DeleteObject, media URL helper
-│   │   └── tokens.js         # randomToken, sha256Hex, uuidv7
+│   │   ├── tokens.js         # randomToken, sha256Hex, uuidv7
+│   │   └── validation.js     # Shared object, UUID, text, and query validation
 │   ├── middleware/
 │   │   └── auth.js           # requireAuth, optionalAuth, requireRole, user load, status/token_version checks
 │   └── modules/
@@ -54,6 +61,7 @@ backend/
 │       │   ├── routes.js     # Admin account and listing moderation endpoints
 │       │   ├── service.js    # Account mutations, session revocation, and access checks
 │       │   ├── listings-service.js # Listing search, archive/unarchive, and audit
+│       │   ├── images-service.js # Image review, decisions, and reprocessing
 │       │   └── validation.js # User IDs, filters, cursor, and mutation payloads
 │       ├── auth/
 │       │   └── routes.js     # /auth/register, login, refresh, logout, forgot-password,
@@ -64,12 +72,20 @@ backend/
 │       │   └── validation.js # Required q and bounded limit
 │       └── listings/
 │           ├── routes.js     # Listing CRUD, publish/archive, public list/detail, /me/listings, images
-│           ├── service.js    # SQL queries, state transitions, image processing, serialization
-│           └── validation.js # Strict body/query validation, filters, cursor codec, upload/reorder rules
+│           ├── service.js    # Public entry point for listing services
+│           ├── listing-service.js # Listing CRUD, publish/archive, and detail access
+│           ├── search-service.js # Public/owned queries, shared media joins, precise cursors
+│           ├── images-service.js # Owner image operations and worker entry helpers
+│           ├── repository.js # Shared listing projections, lookups, and owner checks
+│           ├── serializers.js # Listing and image response shapes
+│           └── validation.js # Listing bodies, filters, and image upload/reorder rules
 └── test/
     ├── admin-users.test.js      # Admin account/listing validation and PostgreSQL integration tests
     ├── auth-utils.test.js       # password, JWT, and token helper tests
     ├── health.test.js           # Lambda handler health tests (direct and stage-prefixed paths)
+    ├── http-errors.test.js      # Oversized and malformed JSON errors
+    ├── image-jobs.test.js       # Worker delivery and configuration errors
+    ├── listings-integration.test.js # Real PostGIS pagination, price, filters, and listing/image flow
     ├── listings-routes.test.js  # listing route error/validation and ingester key tests
     ├── listings-validation.test.js # listing validation, query parsing, cursor, image rules tests
     ├── locations.test.js        # Query validation and PostGIS endpoint integration tests
@@ -79,7 +95,7 @@ backend/
 Notes:
 
 - Admin account, listing, and image administration and location suggestions are implemented. Curated location data still needs to be imported.
-- `src/modules/auth/routes.js` contains route handlers directly; listings are split into `routes.js`, `service.js`, and `validation.js`.
+- Auth routes contain handlers directly. Listing services separate listing management, search, and images; shared lookups and serializers avoid duplicate SQL projections and response mapping. Existing callers use `service.js` as the public entry point.
 - `lambda.js` is the API Lambda entry, `ingester.js` the S3-event ingester Lambda entry, and `migrate.js` the migration Lambda entry.
 - The database connection is a module-scoped `pg.Pool` (max 1) connecting directly to the private RDS PostgreSQL/PostGIS endpoint using env credentials; no RDS Proxy is used.
 
@@ -352,7 +368,7 @@ Admins can use these APIs for their own listings. Every mutation requires a bear
 
 | API | Purpose and main input | Response | Status |
 | --- | --- | --- | --- |
-| `GET /me/listings` | List owned properties with status filters and pagination. | `200` listings and `nextCursor` | ☑ Implemented · FE_21 |
+| `GET /me/listings` | List owned properties with cursor pagination. | `200` listings and `nextCursor` | ☑ Implemented · FE_21 |
 | `POST /listings` | Create a draft with property information and coordinates. | `201` new listing | ☑ Implemented · FE_13 |
 | `PATCH /listings/{id}` | Update submitted fields. State transitions use separate APIs. | `200` updated listing | ☑ Implemented · FE_14 |
 | `DELETE /listings/{id}` | Soft-delete using `deleted_at` and remove the listing from search. | `204` | ☑ Implemented · FE_15 |
@@ -479,7 +495,7 @@ The current lifecycle is `draft` → `published` → `archived`. Admin recovery 
   - Invalid content type, size, or body fields → `400 VALIDATION_FAILED`.
   - Listing already has 30 images → `403 IMAGE_LIMIT_REACHED`.
   - Non-owner → `403 NOT_OWNER`; missing listing → `404 LISTING_NOT_FOUND`; missing/invalid token → `401`.
-  - Upload exceeds the presigned policy → `413 PAYLOAD_TOO_LARGE`.
+  - The API rejects oversized JSON with `413 PAYLOAD_TOO_LARGE`. Direct S3 PUT requests return S3 errors separately; image type/size validation returns `400 VALIDATION_FAILED` before an upload URL is issued.
 
 ### FE_20 — Manage listing images
 
@@ -544,7 +560,7 @@ Rules to implement with these APIs
 - Bootstrap the first Admin through database administration tooling. Public registration always creates a `user`. Manual database updates currently support demo account promotion.
 - Unarchive accepts an `archived` listing and returns it to `draft`. Soft-deleted listings return `404`. This uses the existing three states. The owner checks the listing and invokes publish to make it public again.
 - Rejected source objects are retained in the private media bucket for Admin review. Public details include only ready images. Owners can inspect processing status and rejection reasons, while rejected/pending images have no media URL. Admin detail issues a private GET URL valid for 300 seconds when the source exists.
-- Reprocessing records a generation UUID and pending state before asynchronous Lambda delivery. Retry after a delivery failure reuses that generation. Version checks and row locks prevent duplicate work or stale jobs from overwriting a manual decision.
+- Reprocessing records a generation UUID and pending state before asynchronous Lambda delivery. Retry after a delivery failure reuses that generation. Version checks and short row locks prevent duplicate or stale results from overwriting a manual decision. Concurrent workers may repeat AWS analysis before one result commits.
 - Image decisions and reprocessing requests are recorded in `image_admin_audit` by migration `0003_image_moderation.sql`. Missing source files return `409 IMAGE_SOURCE_MISSING` for approval or reprocessing. Rejection can still be recorded for a missing source.
 
 ### FE_22 — Admin user and role management
@@ -626,8 +642,8 @@ System entry points for event triggers and deployment
   4. Otherwise, in one transaction it stores labels in `image_labels`, marks the image `ready`, and records the processing timestamp. Image dimensions remain nullable until dimension extraction is implemented.
   5. Owner sees image status and label chips after the frontend polls `GET /listings/{id}` (or calls the complete endpoint after 60 seconds).
 - **Exception Flow:**
-  - The worker locks the listing and image while analyzing and updating labels/status. Completed images, manual decisions, and stale generation events are skipped. Concurrent processing is covered by PostgreSQL integration tests.
-  - A missing source becomes `rejected`; transient S3 or Rekognition errors roll back the transaction for retry.
+  - S3/Rekognition analysis runs outside transactions. Before committing labels/status, the worker locks the listing and image and rechecks the pending state, generation, and absence of a manual decision. Admin review and new generations can complete during analysis; superseded results are skipped.
+  - A missing source becomes `rejected`; transient S3 or Rekognition errors leave database state unchanged for retry. Database write failures roll back the result transaction.
   - Async retry and dead-letter handling depend on AWS configuration and still require deployment verification.
   - Rekognition failures are retried according to Lambda configuration. Rejection reasons are stored and exposed to the owner and Admin.
   - Planned frontend behavior: polling stops after 60 seconds and falls back to `POST /listings/{id}/images/{imageId}/complete`.
@@ -711,8 +727,9 @@ The database pool connects directly to the configured RDS PostgreSQL/PostGIS end
 ## Local development
 
 - `npm run dev` in `backend/` runs `node --watch app.js`; `npm start` runs `node app.js` on `PORT` (default `3001`).
-- `npm run build` runs `node --check` on the entry points and every `src/**/*.js` file.
+- `npm run build` runs cross-platform syntax checks on the entry points, `src/`, and scripts.
 - `npm test` runs `node --test` against `test/`.
-- Set `RUN_LOCATION_DB_TESTS=1` to include the location endpoint integration tests. Point both `PG*` connection variables (test setup) and `DB_*` variables (application pool) at the same disposable PostgreSQL/PostGIS database, with `DB_SSL=false` for local Docker. These tests create and remove an isolated schema and require PostGIS extension access.
+- With Docker running, `npm run test:integration` starts a disposable PostgreSQL 16/PostGIS container, enables all database suites, runs the tests, and removes the container and its volumes afterward. AWS calls are mocked. The image is downloaded if needed.
+- For an existing disposable PostgreSQL/PostGIS database, set `RUN_ADMIN_DB_TESTS=1`, `RUN_LOCATION_DB_TESTS=1`, and `RUN_LISTING_DB_TESTS=1`. Point both `PG*` (test setup) and `DB_*` (application pool) at that database, with `DB_SSL=false` for local Docker. Suites create and remove isolated schemas and require extension access. The backend CI job supplies PostGIS and enables all three flags.
 - `npm run db:migrate`, `db:init`, and `db:status` use `src/db/migrate.js`.
 - Docker Compose starts PostgreSQL/PostGIS, mounts `database/schema.sql`, and runs `npm run db:migrate` before starting the dev server.

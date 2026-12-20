@@ -55,9 +55,12 @@ app.use((err, req, res, next) => {
   if (res.headersSent) return next(err);
 
   const isApp = Boolean(err && err.isAppError);
-  const status = isApp ? err.status : err && err.status === 400 ? 400 : 500;
-  const code = isApp ? err.code : status === 400 ? 'VALIDATION_FAILED' : 'INTERNAL_ERROR';
-  const message = status === 500 ? 'Internal server error.' : err.message;
+  const isTooLarge = err?.status === 413 && err.type === 'entity.too.large';
+  const status = isApp ? err.status : isTooLarge ? 413 : err?.status === 400 ? 400 : 500;
+  const defaultCodes = { 400: 'VALIDATION_FAILED', 413: 'PAYLOAD_TOO_LARGE' };
+  const code = isApp ? err.code : defaultCodes[status] || 'INTERNAL_ERROR';
+  const message = status === 500 ? 'Internal server error.'
+    : isTooLarge ? 'JSON body exceeds the 1 MiB limit.' : err.message;
 
   if (status >= 500) {
     console.error(JSON.stringify({ level: 'error', requestId: req.id, message: err.message, stack: err.stack }));

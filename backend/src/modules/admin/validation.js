@@ -1,5 +1,6 @@
 const { validationError } = require('../../lib/errors');
-const { isPlainObject, isUuid } = require('../listings/validation');
+const { isPlainObject, isUuid, requiredText, parseLimit } = require('../../lib/validation');
+const { decodeIdCursor } = require('../../lib/pagination');
 
 const ROLES = ['user', 'agent', 'admin'];
 const STATUSES = ['active', 'disabled'];
@@ -22,10 +23,7 @@ function validateChange(body, field) {
 }
 
 function validateReason(reason) {
-  if (typeof reason !== 'string' || !reason.trim() || reason.trim().length > 1000) {
-    throw validationError('reason must contain between 1 and 1000 characters.', { field: 'reason' });
-  }
-  return reason.trim();
+  return requiredText(reason, 'reason', 1000);
 }
 
 function parseAdminQuery(query, filters) {
@@ -38,26 +36,8 @@ function parseAdminQuery(query, filters) {
   }
   const q = (query.q || '').trim();
   if (q.length > 200) throw validationError('q must be at most 200 characters.');
-  const limit = query.limit === undefined ? 20 : Number(query.limit);
-  if ((query.limit !== undefined && !/^\d+$/.test(query.limit)) || !Number.isInteger(limit) || limit < 1 || limit > 100) {
-    throw validationError('limit must be an integer between 1 and 100.');
-  }
-  let before;
-  if (query.cursor !== undefined) {
-    const raw = query.cursor;
-    if (!/^[A-Za-z0-9_-]{1,200}$/.test(raw)) throw validationError('Invalid cursor.');
-    try {
-      const decoded = Buffer.from(raw, 'base64url');
-      const cursor = JSON.parse(decoded.toString('utf8'));
-      if (decoded.toString('base64url') !== raw || !isPlainObject(cursor) ||
-          Object.keys(cursor).length !== 1 || !isUuid(cursor.id)) {
-        throw new Error('Invalid cursor');
-      }
-      before = cursor.id;
-    } catch {
-      throw validationError('Invalid cursor.');
-    }
-  }
+  const limit = parseLimit(query.limit);
+  const before = query.cursor === undefined ? undefined : decodeIdCursor(query.cursor);
   return { q, before, limit };
 }
 

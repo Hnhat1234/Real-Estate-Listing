@@ -1,3 +1,7 @@
+const {
+  UUID_PATTERN, isUuid, isPlainObject, assertObject, rejectUnknownFields, getSingleQueryParam,
+} = require('../../lib/validation');
+const { encodeCursor, decodeCursor } = require('../../lib/pagination');
 const { getConfig } = require('../../lib/config');
 const { validationError } = require('../../lib/errors');
 
@@ -7,7 +11,6 @@ const CONTENT_TYPE_EXTENSIONS = {
   'image/jpeg': 'jpg',
   'image/png': 'png',
 };
-const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const CREATE_FIELDS = [
   'title',
@@ -42,27 +45,6 @@ const LISTING_QUERY_FIELDS = [
   'limit',
 ];
 
-function assertObject(value, message = 'Request body must be a JSON object.') {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) {
-    throw validationError(message);
-  }
-}
-
-function rejectUnknownFields(value, allowed) {
-  const unknown = Object.keys(value).filter((key) => !allowed.includes(key));
-  if (unknown.length > 0) {
-    throw validationError(`Unknown field(s): ${unknown.join(', ')}.`);
-  }
-}
-
-function isUuid(value) {
-  return typeof value === 'string' && UUID_PATTERN.test(value);
-}
-
-function isPlainObject(value) {
-  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
-}
-
 function parseNumber(value, field, { min, max, exclusiveMin, integer = false } = {}) {
   if (typeof value !== 'number' || !Number.isFinite(value)) {
     throw validationError(`${field} must be a number.`, { field });
@@ -83,8 +65,8 @@ function parseNumber(value, field, { min, max, exclusiveMin, integer = false } =
 }
 
 function validateMoney(value, field) {
-  const number = parseNumber(value, field, { exclusiveMin: 0 });
-  if (Math.abs(Math.round(number * 100) - number * 100) > 1e-6) {
+  const number = parseNumber(value, field, { exclusiveMin: 0, max: 999999999999.99 });
+  if (Number(number.toFixed(2)) !== number) {
     throw validationError(`${field} must have at most 2 decimal places.`, { field });
   }
   return number;
@@ -292,17 +274,6 @@ function validateUpdateListing(body) {
   return data;
 }
 
-function getSingleQueryParam(query, name) {
-  const value = query[name];
-  if (Array.isArray(value)) {
-    throw validationError(`${name} must be provided once.`, { field: name });
-  }
-  if (value !== undefined && typeof value !== 'string') {
-    throw validationError(`${name} must be a string.`, { field: name });
-  }
-  return value;
-}
-
 function getNumberQueryParam(query, name, options = {}) {
   const raw = getSingleQueryParam(query, name);
   if (raw === undefined) return undefined;
@@ -504,43 +475,6 @@ function parseMyListingsQuery(query = {}) {
   }
   const limit = getNumberQueryParam(query, 'limit', { min: 1, max: 100, integer: true }) ?? 20;
   return { cursor, limit };
-}
-
-function encodeCursor(sortValue, id) {
-  return Buffer.from(JSON.stringify({ v: 1, sortValue, id }), 'utf8').toString('base64url');
-}
-
-function decodeCursor(token, sort) {
-  if (typeof token !== 'string' || !/^[A-Za-z0-9_-]+$/.test(token)) {
-    throw validationError('cursor is invalid.', { field: 'cursor' });
-  }
-
-  let decoded;
-  try {
-    decoded = JSON.parse(Buffer.from(token, 'base64url').toString('utf8'));
-  } catch {
-    throw validationError('cursor is invalid.', { field: 'cursor' });
-  }
-
-  if (
-    !isPlainObject(decoded) ||
-    Object.keys(decoded).length !== 3 ||
-    decoded.v !== 1 ||
-    !isUuid(decoded.id) ||
-    !Object.prototype.hasOwnProperty.call(decoded, 'sortValue')
-  ) {
-    throw validationError('cursor is invalid.', { field: 'cursor' });
-  }
-
-  if (sort === 'newest') {
-    if (typeof decoded.sortValue !== 'string' || Number.isNaN(Date.parse(decoded.sortValue))) {
-      throw validationError('cursor is invalid.', { field: 'cursor' });
-    }
-  } else if (typeof decoded.sortValue !== 'number' || !Number.isFinite(decoded.sortValue)) {
-    throw validationError('cursor is invalid.', { field: 'cursor' });
-  }
-
-  return { sortValue: decoded.sortValue, id: decoded.id };
 }
 
 function validateImageUpload(body) {

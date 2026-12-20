@@ -1,6 +1,7 @@
 const { getPool, withTransaction } = require('../../lib/db');
 const { notFoundError, conflictError } = require('../../lib/errors');
 const { assertAdminAccess } = require('./service');
+const { pageById } = require('../../lib/pagination');
 
 const LISTING_COLUMNS = `id, owner_id, title, description, property_type, status,
   price_amount, currency, area_sqm, city, country, created_at, updated_at, published_at`;
@@ -42,11 +43,7 @@ async function listListings(query) {
     `SELECT ${LISTING_COLUMNS} FROM listings
      WHERE ${conditions.join(' AND ')} ORDER BY id DESC LIMIT ${limit}`, params,
   );
-  const page = rows.slice(0, query.limit);
-  const nextCursor = rows.length > query.limit
-    ? Buffer.from(JSON.stringify({ id: page[page.length - 1].id })).toString('base64url')
-    : null;
-  return { data: page.map(serializeListing), nextCursor };
+  return pageById(rows, query.limit, serializeListing);
 }
 
 async function transitionListing(actor, id, reason, requestId, from, to) {

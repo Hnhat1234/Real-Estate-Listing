@@ -1,4 +1,4 @@
-const { withTransaction } = require('./db');
+const { getPool, withTransaction } = require('./db');
 const { getConfig } = require('./config');
 const s3 = require('./s3');
 const rekognition = require('./rekognition');
@@ -26,32 +26,49 @@ async function lockImage(client, imageId) {
   return rows[0] || null;
 }
 
+function canProcess(image, expectedVersion) {
+  return image.status === 'pending' && !image.moderation_decision &&
+    (!expectedVersion || image.processing_version === expectedVersion);
+}
+
+function skippedImage(image) {
+  return { found: true, imageId: image.id, status: image.status, skipped: true };
+}
+
+async function analyzeSource(image) {
+  let object;
+  try {
+    object = await s3.getObjectBytes(image.s3_key);
+  } catch (err) {
+    if (!isMissingObject(err)) throw err;
+    return { labels: [], status: 'rejected', reason: 'Source image is missing' };
+  }
+  if (!validImageMetadata(object)) {
+    return { object, labels: [], status: 'rejected', reason: 'Unsupported image format or size' };
+  }
+  const analysis = await rekognition.analyzeImage(object.bytes);
+  return {
+    object,
+    labels: analysis.labels,
+    status: analysis.blocked ? 'rejected' : 'ready',
+    reason: analysis.blocked ? 'Content moderation threshold exceeded' : null,
+  };
+}
+
 async function processImage(imageId, expectedVersion) {
+  const { rows } = await getPool().query(`SELECT i.* FROM listing_images i
+    JOIN listings l ON l.id=i.listing_id WHERE i.id=$1 AND l.deleted_at IS NULL`, [imageId]);
+  const snapshot = rows[0];
+  if (!snapshot) return { found: false };
+  if (!canProcess(snapshot, expectedVersion)) return skippedImage(snapshot);
+
+  // Network calls must not hold a database connection or block manual review.
+  const { object, labels, status, reason } = await analyzeSource(snapshot);
   return withTransaction(async (client) => {
     const image = await lockImage(client, imageId);
     if (!image) return { found: false };
-    if (image.status !== 'pending' || image.moderation_decision ||
-        (expectedVersion && image.processing_version !== expectedVersion)) {
-      return { found: true, imageId, status: image.status, skipped: true };
-    }
-    let object;
-    try {
-      object = await s3.getObjectBytes(image.s3_key);
-    } catch (err) {
-      if (!isMissingObject(err)) throw err;
-      await client.query(`UPDATE listing_images SET status='rejected',
-        moderation_reason='Source image is missing', processed_at=now() WHERE id=$1`, [imageId]);
-      return { found: true, imageId, status: 'rejected' };
-    }
-    let labels = [];
-    let status = 'rejected';
-    let reason = 'Unsupported image format or size';
-    if (validImageMetadata(object)) {
-      const analysis = await rekognition.analyzeImage(object.bytes);
-      labels = analysis.labels;
-      status = analysis.blocked ? 'rejected' : 'ready';
-      reason = analysis.blocked ? 'Content moderation threshold exceeded' : null;
-    }
+    // A manual decision, new generation, or duplicate worker may have won meanwhile.
+    if (!canProcess(image, snapshot.processing_version)) return skippedImage(image);
     await client.query('DELETE FROM image_labels WHERE image_id=$1', [imageId]);
     for (const label of labels) {
       await client.query(`INSERT INTO image_labels (image_id,name,confidence,parent_name,taxonomy_level)
@@ -59,10 +76,10 @@ async function processImage(imageId, expectedVersion) {
         SET confidence=EXCLUDED.confidence,parent_name=EXCLUDED.parent_name,taxonomy_level=EXCLUDED.taxonomy_level`,
       [imageId, label.name, label.confidence, label.parentName, label.taxonomyLevel]);
     }
-    const size = Number.isInteger(object.contentLength) && object.contentLength > 0 ? object.contentLength : null;
+    const size = Number.isInteger(object?.contentLength) && object.contentLength > 0 ? object.contentLength : null;
     await client.query(`UPDATE listing_images SET status=$2, moderation_reason=$3,
       size_bytes=COALESCE($4,size_bytes), content_type=COALESCE($5,content_type), processed_at=now() WHERE id=$1`,
-    [imageId, status, reason, size, object.contentType]);
+    [imageId, status, reason, size, object?.contentType]);
     return { found: true, imageId, status };
   });
 }
