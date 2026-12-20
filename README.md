@@ -111,7 +111,7 @@ The course deployment defaults to `us-east-1`. Set `AWS_REGION` to `us-west-2` i
 
 ## Status
 
-The repo has an Express Lambda handler serving `GET /health`, a Next.js starter that exports a static site, and a PostgreSQL/PostGIS schema for Docker Compose. GitHub Actions previously updated Lambda and API Gateway and synced the static site to S3 in `ap-southeast-2`. The Learner Lab deployment is unverified. Application features and CDK stacks are still planned. See [deployment status](docs/DEPLOYMENT.md#current-status).
+The repo has an Express Lambda handler serving `GET /health`, authentication, listing CRUD and public listing APIs, listing-image management, and an S3-event image ingester. The Next.js app currently contains auth pages and a dashboard shell; listing UI pages are planned. GitHub Actions previously updated Lambda and API Gateway and synced the static site to S3 in `ap-southeast-2`. The Learner Lab deployment is unverified. CDK stacks are still planned. See [deployment status](docs/DEPLOYMENT.md#current-status).
 
 ## Contributing
 

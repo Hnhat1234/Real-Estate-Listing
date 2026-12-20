@@ -31,6 +31,19 @@ function getConfig() {
       maxAttempts: Number(process.env.LOGIN_MAX_ATTEMPTS || 5),
       lockMinutes: Number(process.env.LOGIN_LOCK_MINUTES || 15),
     },
+    media: {
+      bucket: process.env.MEDIA_BUCKET,
+      region: process.env.AWS_REGION || process.env.AWS_DEFAULT_REGION || 'us-east-1',
+      publicBaseUrl: process.env.MEDIA_PUBLIC_BASE_URL || null,
+      uploadExpiresSeconds: Number(process.env.MEDIA_UPLOAD_TTL_SECONDS || 300),
+      maxImageBytes: Number(process.env.MAX_IMAGE_BYTES || 15728640),
+      maxImagesPerListing: Number(process.env.MAX_IMAGES_PER_LISTING || 30),
+    },
+    rekognition: {
+      minConfidence: Number(process.env.REKOGNITION_MIN_CONFIDENCE || 75),
+      moderationMinConfidence: Number(process.env.MODERATION_MIN_CONFIDENCE || 60),
+      moderationBlockThreshold: Number(process.env.MODERATION_BLOCK_THRESHOLD || 80),
+    },
     webOrigin: process.env.WEB_ORIGIN || 'http://localhost:3000',
     nodeEnv: process.env.NODE_ENV || 'development',
   };

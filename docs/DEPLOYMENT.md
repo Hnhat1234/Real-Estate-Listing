@@ -9,7 +9,7 @@ The current workflows build and test the frontend and backend. With an existing 
 1. Start the lab session and choose `us-east-1` (default) or `us-west-2`. Use the same region for the web and media buckets, API Gateway, Lambda, Rekognition, and RDS. CloudFront is global. If using GitHub Actions, set the repository variable `AWS_REGION` to the lab region under **Settings → Secrets and variables → Actions → Variables**. The repository value takes precedence over the `us-east-1` default in both workflows.
 2. Use the console or load the lab's temporary `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, and `AWS_SESSION_TOKEN` into your local terminal. Set `AWS_REGION` and check the active account with `aws sts get-caller-identity`. For local Docker Compose, export these values in the terminal or use the Git-ignored `.env` based on `.env.example`. Compose forwards all three credential variables to `backend`. Use the supplied `LabRole` for Lambda. Tag lab resources with `Project` and `Owner`.
 3. After creating the media bucket and the image Lambda in that region, configure an S3 event notification for `s3:ObjectCreated:*` with prefix `listings/`. The Lambda needs permission to receive events from that bucket. Upload a test image with a presigned PUT URL and verify that the function runs and saves the status and labels.
-4. Use RDS Proxy with IAM authentication if the lab supports it and provides a compatible IAM role. If the lab cannot provision the proxy, connect the Lambdas to the private RDS instance endpoint and read the database credentials from Secrets Manager at runtime.
+4. Connect the Lambdas to the private RDS instance endpoint (the diagram uses direct RDS access, not RDS Proxy). Provide `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, and `DB_PASSWORD` to the Lambda environment and ensure the Lambda security group can reach RDS on port 5432.
 
 Use temporary lab credentials locally if a preconfigured OIDC role is unavailable. The CDK and OIDC setup below is for accounts that permit creating those IAM resources. Learner Lab uses the supplied lab roles.
 
@@ -84,8 +84,8 @@ Rollback: redeploy the previous tag. CDK rolls back stack updates on failure. Da
 
 | Value | Source |
 | --- | --- |
-| Database endpoint | RDS Proxy endpoint, or private RDS instance endpoint if the lab has no proxy |
-| DB credentials | IAM auth for the proxy path, or database credentials read from Secrets Manager for direct RDS |
+| Database endpoint | Private RDS instance endpoint |
+| DB credentials | `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD` Lambda environment variables |
 | Media/web bucket names | `StorageStack` outputs |
 | JWT signing secret | `AuthStack` → Secrets Manager; the ARN is passed as `AUTH_JWT_SECRET_ARN` |
 | JWT issuer/audience | Non-secret CDK context → Lambda env |
@@ -125,14 +125,14 @@ Logs: JSON, 30-day retention in dev, 90 days in prod (export to S3 if longer is 
 | Symptom | First checks | Action |
 | --- | --- | --- |
 | Site 503 | CloudFront origin errors, S3 bucket policy | Verify OAC and bucket policy; re-sync frontend |
-| API 502/504 | Lambda timeouts, RDS Proxy connections | Check RDS CPU/connections; increase Lambda timeout or proxy pool |
+| API 502/504 | Lambda timeouts, RDS connections | Check RDS CPU/connections; increase Lambda timeout or reduce concurrency |
 | Login failures spike | `AuthLoginFailure` metric, WAF logs, lockout counts | Check credential stuffing; tighten rate limits/WAF; unlock affected accounts |
 | Users suddenly logged out | `token_version` bump, signing-key rotation | Confirm the last auth deploy; announce the rotation |
 | Refresh-token reuse alert | `AuthTokenRefreshReuse` metric, client logs | Treat as token theft; revoke the family, force re-login for the user |
 | Uploads stuck `pending` | S3 event notification, DLQ depth, IAM on ingester | Replay DLQ messages; confirm bucket notification exists |
 | Images wrongly `rejected` | Moderation threshold, Rekognition response | Lower threshold, re-run ingester for the image, manual admin override |
 | Slow search | `pg_stat_statements`, missing index, large radius | Confirm GIST index is used (`EXPLAIN`), cap radius, analyze table |
-| DB connections exhausted | RDS connections, Lambda pool size, proxy metrics if used | Reduce Lambda concurrency and confirm the functions use the configured database endpoint |
+| DB connections exhausted | RDS connections, Lambda pool size | Reduce Lambda concurrency and confirm the functions use the configured database endpoint |
 | Cost spike | Cost Explorer by service | Check Rekognition call volume, VPC endpoint hours, and data transfer |
 
 ## Release checklist
