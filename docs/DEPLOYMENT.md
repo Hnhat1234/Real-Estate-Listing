@@ -6,6 +6,8 @@ The current workflows build and test the frontend and backend. With an existing 
 
 ## AWS Learner Lab
 
+The media pipeline now has an [offline preparation guide](../aws/media/README.md), a CloudFormation template, and a manual deployment script. These files are prepared locally only. No media resources have been deployed or verified by this setup work, and the existing workflows do not invoke this script.
+
 1. Start the lab session and choose `us-east-1` (default) or `us-west-2`. Use the same region for the web and media buckets, API Gateway, Lambda, Rekognition, and RDS. CloudFront is global. If using GitHub Actions, set the repository variable `AWS_REGION` to the lab region under **Settings → Secrets and variables → Actions → Variables**. The repository value takes precedence over the `us-east-1` default in both workflows.
 2. Use the console or load the lab's temporary `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, and `AWS_SESSION_TOKEN` into your local terminal. Set `AWS_REGION` and check the active account with `aws sts get-caller-identity`. For local Docker Compose, export these values in the terminal or use the Git-ignored `.env` based on `.env.example`. Compose forwards all three credential variables to `backend`. Use the supplied `LabRole` for Lambda. Tag lab resources with `Project` and `Owner`.
 3. After creating the media bucket and the image Lambda in that region, configure an S3 event notification for `s3:ObjectCreated:*` with prefix `listings/`. The Lambda needs permission to receive events from that bucket. Upload a test image with a presigned PUT URL and verify that the function runs and saves the status and labels.

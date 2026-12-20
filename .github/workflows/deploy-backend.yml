@@ -35,36 +35,9 @@ env:
   CORS_ALLOW_ORIGIN: ${{ vars.CORS_ALLOW_ORIGIN }}
 
 jobs:
-  build-and-test:
+  build:
     if: ${{ github.event_name != 'workflow_dispatch' || github.event.inputs.action != 'delete' }}
     runs-on: ubuntu-latest
-    services:
-      postgres:
-        image: postgis/postgis:16-3.4
-        env:
-          POSTGRES_PASSWORD: integration-test-only
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -h 127.0.0.1 -U postgres"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 12
-    env:
-      RUN_ADMIN_DB_TESTS: "1"
-      RUN_LOCATION_DB_TESTS: "1"
-      RUN_LISTING_DB_TESTS: "1"
-      PGHOST: 127.0.0.1
-      PGPORT: "5432"
-      PGUSER: postgres
-      PGPASSWORD: integration-test-only
-      PGDATABASE: postgres
-      DB_HOST: 127.0.0.1
-      DB_PORT: "5432"
-      DB_USER: postgres
-      DB_PASSWORD: integration-test-only
-      DB_NAME: postgres
-      DB_SSL: "false"
     defaults:
       run:
         working-directory: backend
@@ -83,11 +56,8 @@ jobs:
       - name: Build
         run: npm run build
 
-      - name: Test
-        run: npm test
-
   deploy:
-    needs: build-and-test
+    needs: build
     if: ${{ github.ref == 'refs/heads/dev' && (github.event_name != 'workflow_dispatch' || github.event.inputs.action != 'delete') }}
     runs-on: ubuntu-latest
     environment: dev

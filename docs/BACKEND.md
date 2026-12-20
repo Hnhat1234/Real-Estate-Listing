@@ -36,60 +36,48 @@ backend/
 ├── migrate.js                # Lambda entry: migration handler ({ok, action, results|migrations})
 ├── package.json              # Scripts and dependencies (express, jose, pg, serverless-http, AWS SDK v3)
 ├── scripts/
-│   ├── check.js              # Cross-platform syntax checks
-│   └── integration.js        # Isolated Docker/PostGIS test runner and cleanup
-├── src/
-│   ├── db/
-│   │   └── migrate.js        # Migration loader, runner, status, advisory lock, CLI
-│   ├── lib/
-│   │   ├── config.js         # Environment parsing (db, jwt, password, login, media, rekognition)
-│   │   ├── db.js             # Lazy pg Pool (max 1) connecting directly to RDS, withTransaction, closePool
-│   │   ├── errors.js         # AppError + validation/invalid-credentials/forbidden/not-found/conflict helpers
-│   │   ├── image-jobs.js     # Versioned asynchronous worker delivery
-│   │   ├── image-processing.js # AWS analysis outside transactions; guarded result persistence
-│   │   ├── jwt.js            # HS256 access token sign/verify with jose
-│   │   ├── password.js       # scrypt hash/verify + dummy verification
-│   │   ├── pagination.js     # Listing cursors and shared Admin pagination
-│   │   ├── rekognition.js    # DetectLabels / DetectModerationLabels wrappers and moderation decision
-│   │   ├── s3.js             # Presigned PUT/GET URLs, HeadObject/GetObject, DeleteObject, media URL helper
-│   │   ├── tokens.js         # randomToken, sha256Hex, uuidv7
-│   │   └── validation.js     # Shared object, UUID, text, and query validation
-│   ├── middleware/
-│   │   └── auth.js           # requireAuth, optionalAuth, requireRole, user load, status/token_version checks
-│   └── modules/
-│       ├── admin/
-│       │   ├── routes.js     # Admin account and listing moderation endpoints
-│       │   ├── service.js    # Account mutations, session revocation, and access checks
-│       │   ├── listings-service.js # Listing search, archive/unarchive, and audit
-│       │   ├── images-service.js # Image review, decisions, and reprocessing
-│       │   └── validation.js # User IDs, filters, cursor, and mutation payloads
-│       ├── auth/
-│       │   └── routes.js     # /auth/register, login, refresh, logout, forgot-password,
-│       │                     # reset-password, verify-email, and GET /me
-│       ├── locations/
-│       │   ├── routes.js     # Public location autocomplete
-│       │   ├── service.js    # Lookup search, ranking, and coordinate projection
-│       │   └── validation.js # Required q and bounded limit
-│       └── listings/
-│           ├── routes.js     # Listing CRUD, publish/archive, public list/detail, /me/listings, images
-│           ├── service.js    # Public entry point for listing services
-│           ├── listing-service.js # Listing CRUD, publish/archive, and detail access
-│           ├── search-service.js # Public/owned queries, shared media joins, precise cursors
-│           ├── images-service.js # Owner image operations and worker entry helpers
-│           ├── repository.js # Shared listing projections, lookups, and owner checks
-│           ├── serializers.js # Listing and image response shapes
-│           └── validation.js # Listing bodies, filters, and image upload/reorder rules
-└── test/
-    ├── admin-users.test.js      # Admin account/listing validation and PostgreSQL integration tests
-    ├── auth-utils.test.js       # password, JWT, and token helper tests
-    ├── health.test.js           # Lambda handler health tests (direct and stage-prefixed paths)
-    ├── http-errors.test.js      # Oversized and malformed JSON errors
-    ├── image-jobs.test.js       # Worker delivery and configuration errors
-    ├── listings-integration.test.js # Real PostGIS pagination, price, filters, and listing/image flow
-    ├── listings-routes.test.js  # listing route error/validation and ingester key tests
-    ├── listings-validation.test.js # listing validation, query parsing, cursor, image rules tests
-    ├── locations.test.js        # Query validation and PostGIS endpoint integration tests
-    └── migrate.test.js          # migration loader/executor/handler tests
+│   └── check.js              # Cross-platform syntax checks
+└── src/
+    ├── db/
+    │   └── migrate.js        # Migration loader, runner, status, advisory lock, CLI
+    ├── lib/
+    │   ├── config.js         # Environment parsing (db, jwt, password, login, media, rekognition)
+    │   ├── db.js             # Lazy pg Pool (max 1) connecting directly to RDS, withTransaction, closePool
+    │   ├── errors.js         # AppError + validation/invalid-credentials/forbidden/not-found/conflict helpers
+    │   ├── image-jobs.js     # Versioned asynchronous worker delivery
+    │   ├── image-processing.js # AWS analysis outside transactions; guarded result persistence
+    │   ├── jwt.js            # HS256 access token sign/verify with jose
+    │   ├── password.js       # scrypt hash/verify + dummy verification
+    │   ├── pagination.js     # Listing cursors and shared Admin pagination
+    │   ├── rekognition.js    # DetectLabels / DetectModerationLabels wrappers and moderation decision
+    │   ├── s3.js             # Presigned PUT/GET URLs, HeadObject/GetObject, DeleteObject, media URL helper
+    │   ├── tokens.js         # randomToken, sha256Hex, uuidv7
+    │   └── validation.js     # Shared object, UUID, text, and query validation
+    ├── middleware/
+    │   └── auth.js           # requireAuth, optionalAuth, requireRole, user load, status/token_version checks
+    └── modules/
+        ├── admin/
+        │   ├── routes.js     # Admin account and listing moderation endpoints
+        │   ├── service.js    # Account mutations, session revocation, and access checks
+        │   ├── listings-service.js # Listing search, archive/unarchive, and audit
+        │   ├── images-service.js # Image review, decisions, and reprocessing
+        │   └── validation.js # User IDs, filters, cursor, and mutation payloads
+        ├── auth/
+        │   └── routes.js     # /auth/register, login, refresh, logout, forgot-password,
+        │                     # reset-password, verify-email, and GET /me
+        ├── locations/
+        │   ├── routes.js     # Public location autocomplete
+        │   ├── service.js    # Lookup search, ranking, and coordinate projection
+        │   └── validation.js # Required q and bounded limit
+        └── listings/
+            ├── routes.js     # Listing CRUD, publish/archive, public list/detail, /me/listings, images
+            ├── service.js    # Public entry point for listing services
+            ├── listing-service.js # Listing CRUD, publish/archive, and detail access
+            ├── search-service.js # Public/owned queries, shared media joins, precise cursors
+            ├── images-service.js # Owner image operations and worker entry helpers
+            ├── repository.js # Shared listing projections, lookups, and owner checks
+            ├── serializers.js # Listing and image response shapes
+            └── validation.js # Listing bodies, filters, and image upload/reorder rules
 ```
 
 Notes:
@@ -614,7 +602,6 @@ Rules to implement with these APIs
 - Existing owner mutation routes continue to check ownership. A demoted owner can still modify their existing listings while active. Creating listings and listing owned properties require Agent/Admin access.
 - Apply migration `0002_listing_admin_audit.sql` for Admin archive/unarchive. Listing changes lock and recheck the Admin account and lock the listing, then commit status and audit together. Missing or soft-deleted listings return `404`, invalid states return `409`. Unarchive returns the listing to draft and preserves its owner and publication timestamp.
 - Admin listing search supports literal text matching, owner/status filters, and descending UUID cursor pagination. It returns draft, published, and archived listings while excluding soft-deleted rows.
-- `test/admin-users.test.js` includes validation tests and opt-in PostgreSQL integration coverage for normal/versioned routes, authorization, filters, pagination, session revocation, audit rollback, and concurrent changes. Run `RUN_ADMIN_DB_TESTS=1 node --test test/admin-users.test.js` against a disposable PostgreSQL database configured through `PG*` and `DB_*`. The suite creates and drops its own schema. AWS verification remains pending.
 
 ## Automated processing and cloud operations
 
@@ -653,10 +640,11 @@ System entry points for event triggers and deployment
 - Apply migration `0003_image_moderation.sql` before using image processing or the image Admin APIs. It adds generation tokens, review fields, reprocess request time, and an audit table. Existing image rows receive generation UUIDs automatically.
 - Upload validation accepts JPEG and PNG up to 5 MiB, matching the current Rekognition `Image.Bytes` calls. `MAX_IMAGE_BYTES` can lower the limit. Dimensions remain nullable until image dimension extraction is implemented.
 - Set `IMAGE_INGESTER_FUNCTION_NAME` on the API Lambda to the deployed function using `ingester.handler`. Grant its existing execution role permission to invoke that function and provide network access to the Lambda API. Configure S3, Rekognition, RDS access, retries, and a failed-event destination for the ingester.
+- Offline configuration and the manual media-stack template are prepared in [aws/media](../aws/media/README.md). Run `node scripts/prepare-media.js` from the repository root to review missing values without contacting AWS. The stack and real AI calls remain unverified on AWS.
 - Reprocess sends `{ imageId, processingVersion }` with asynchronous invocation. A `202` response confirms delivery acceptance. A delivery failure returns `503 IMAGE_PROCESSOR_UNAVAILABLE` and leaves the pending generation available for retry through the same endpoint. Monitor failed events and retry if automatic delivery is exhausted.
 - Retain source files in a private media bucket to support review. Restrict direct bucket/CDN access to pending/rejected files. Previously issued signed URLs remain usable until expiry, so short URL lifetimes and storage access configuration matter when removing access.
 - Approve/reprocess checks source existence and supported metadata. Legacy rejected images already deleted from S3 need a new upload. Reject records a decision without deleting the source. Owners can still explicitly delete their images.
-- Tests exercise PostgreSQL state/audit transactions, authorization, duplicate and stale jobs, concurrent automatic/manual moderation, and public visibility with mocked S3, Rekognition, and Lambda delivery. Real AWS verification remains pending.
+- Real AWS verification remains pending.
 
 ### Email and account completion
 
@@ -728,8 +716,5 @@ The database pool connects directly to the configured RDS PostgreSQL/PostGIS end
 
 - `npm run dev` in `backend/` runs `node --watch app.js`; `npm start` runs `node app.js` on `PORT` (default `3001`).
 - `npm run build` runs cross-platform syntax checks on the entry points, `src/`, and scripts.
-- `npm test` runs `node --test` against `test/`.
-- With Docker running, `npm run test:integration` starts a disposable PostgreSQL 16/PostGIS container, enables all database suites, runs the tests, and removes the container and its volumes afterward. AWS calls are mocked. The image is downloaded if needed.
-- For an existing disposable PostgreSQL/PostGIS database, set `RUN_ADMIN_DB_TESTS=1`, `RUN_LOCATION_DB_TESTS=1`, and `RUN_LISTING_DB_TESTS=1`. Point both `PG*` (test setup) and `DB_*` (application pool) at that database, with `DB_SSL=false` for local Docker. Suites create and remove isolated schemas and require extension access. The backend CI job supplies PostGIS and enables all three flags.
 - `npm run db:migrate`, `db:init`, and `db:status` use `src/db/migrate.js`.
 - Docker Compose starts PostgreSQL/PostGIS, mounts `database/schema.sql`, and runs `npm run db:migrate` before starting the dev server.

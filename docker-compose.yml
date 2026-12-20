@@ -19,12 +19,12 @@ services:
   backend:
     image: node:22-alpine
     working_dir: /app
-    command: sh -c "npm run db:migrate && npm run dev"
+    command: sh -c "npm ci --no-audit --no-fund && npm run db:migrate && npm run dev"
     environment:
       NODE_ENV: development
       PORT: 3001
       DB_HOST: db
-      DB_PORT: 5433
+      DB_PORT: 5432
       DB_NAME: ${POSTGRES_DB:-realestate}
       DB_USER: ${POSTGRES_USER:-postgres}
       DB_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
@@ -32,11 +32,19 @@ services:
       AUTH_JWT_ISSUER: ${AUTH_JWT_ISSUER:-real-estate-api}
       AUTH_JWT_AUDIENCE: ${AUTH_JWT_AUDIENCE:-real-estate-web}
       WEB_ORIGIN: ${WEB_ORIGIN:-http://localhost:3000}
-      AWS_REGION: ${AWS_REGION:-}
+      AWS_REGION: ${AWS_REGION:-us-east-1}
       AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
       AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
       AWS_SESSION_TOKEN: ${AWS_SESSION_TOKEN:-}
       MEDIA_BUCKET: ${MEDIA_BUCKET:-}
+      IMAGE_INGESTER_FUNCTION_NAME: ${IMAGE_INGESTER_FUNCTION_NAME:-}
+      MEDIA_PUBLIC_BASE_URL: ${MEDIA_PUBLIC_BASE_URL:-}
+      MEDIA_UPLOAD_TTL_SECONDS: ${MEDIA_UPLOAD_TTL_SECONDS:-300}
+      MAX_IMAGE_BYTES: ${MAX_IMAGE_BYTES:-5242880}
+      MAX_IMAGES_PER_LISTING: ${MAX_IMAGES_PER_LISTING:-30}
+      REKOGNITION_MIN_CONFIDENCE: ${REKOGNITION_MIN_CONFIDENCE:-75}
+      MODERATION_MIN_CONFIDENCE: ${MODERATION_MIN_CONFIDENCE:-60}
+      MODERATION_BLOCK_THRESHOLD: ${MODERATION_BLOCK_THRESHOLD:-80}
     ports:
       - "3001:3001"
     volumes:

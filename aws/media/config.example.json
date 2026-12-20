@@ -1,0 +1,21 @@
+{
+  "region": "us-east-1",
+  "stackName": "real-estate-listing-media-dev",
+  "apiFunctionName": "",
+  "parameters": {
+    "MediaBucketName": "",
+    "ImageIngesterFunctionName": "real-estate-listing-dev-ingester",
+    "FailureQueueName": "real-estate-listing-dev-image-failures",
+    "LambdaRoleArn": "",
+    "ArtifactBucketName": "",
+    "ArtifactKey": "real-estate-listing/media/backend.zip",
+    "PrivateSubnetIds": "",
+    "LambdaSecurityGroupIds": "",
+    "DbHost": "",
+    "DbPort": "5432",
+    "DbName": "realestate",
+    "DatabaseSecretArn": "",
+    "WebOrigin": "http://localhost:3000",
+    "Owner": ""
+  }
+}

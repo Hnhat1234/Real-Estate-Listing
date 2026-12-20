@@ -2,6 +2,8 @@
 
 This document describes the planned AWS architecture and CDK stacks. See [deployment status](DEPLOYMENT.md#current-status) for the resources previously updated by GitHub Actions.
 
+The media pipeline has a separate [prepared CloudFormation template and offline configuration](../aws/media/README.md). It reuses LabRole and existing VPC/RDS resources. This preparation has not deployed AWS resources; the CDK stack layout below remains a broader design.
+
 ## Accounts and regions
 
 Deploy the course project to AWS Learner Lab. Use `us-east-1` by default or `us-west-2` if needed, and keep regional resources in the same selected region. The GitHub repository variable `AWS_REGION` overrides the workflows' default. CloudFront is a global service. Reuse the provided `LabRole` for Lambda and `LabInstanceProfile` if EC2 is used. Tag project resources with `Project` and `Owner`.
@@ -88,7 +90,7 @@ For Learner Lab, use the supplied roles and verify their permissions before depl
 | GitHub Actions | OIDC trust to a deploy role: `cloudformation:*`, `s3:*` on CDK staging bucket, `iam:PassRole` limited to CDK roles |
 | CloudFront | OAC read on the web bucket only |
 
-No wildcard `Action: "*"` or `Resource: "*"` in application roles. Presigned URLs are scoped to a single object key and expire in 5 minutes.
+Avoid wildcard actions and scope resource ARNs wherever supported. The standard image-label/moderation calls and Lambda VPC ENI permissions need wildcard resources; review the generated media-role policy reference against the supplied LabRole. Presigned URLs are scoped to a single object key and expire in 5 minutes.
 
 ## Security
 

@@ -1,0 +1,346 @@
+{
+  "AWSTemplateFormatVersion": "2010-09-09",
+  "Description": "Prepared media pipeline; deploy manually after VPC/RDS, artifact bucket, secret and LabRole are available.",
+  "Parameters": {
+    "MediaBucketName": {
+      "Type": "String",
+      "MinLength": 3,
+      "MaxLength": 63,
+      "AllowedPattern": "^[a-z0-9][a-z0-9.-]+[a-z0-9]$"
+    },
+    "ImageIngesterFunctionName": {
+      "Type": "String",
+      "MaxLength": 64,
+      "AllowedPattern": "^[a-zA-Z0-9_-]+$"
+    },
+    "FailureQueueName": {
+      "Type": "String",
+      "MaxLength": 80,
+      "AllowedPattern": "^[a-zA-Z0-9_-]+$"
+    },
+    "LambdaRoleArn": {
+      "Type": "String",
+      "AllowedPattern": "^arn:aws:iam::[0-9]{12}:role/(.*/)?LabRole$"
+    },
+    "ArtifactBucketName": {
+      "Type": "String",
+      "MinLength": 3,
+      "MaxLength": 63,
+      "AllowedPattern": "^[a-z0-9][a-z0-9.-]+[a-z0-9]$"
+    },
+    "ArtifactKey": {
+      "Type": "String",
+      "MinLength": 1
+    },
+    "PrivateSubnetIds": {
+      "Type": "List<AWS::EC2::Subnet::Id>"
+    },
+    "LambdaSecurityGroupIds": {
+      "Type": "List<AWS::EC2::SecurityGroup::Id>"
+    },
+    "DbHost": {
+      "Type": "String",
+      "AllowedPattern": "^[a-zA-Z0-9][a-zA-Z0-9.-]+$"
+    },
+    "DbPort": {
+      "Type": "Number",
+      "Default": 5432,
+      "MinValue": 1,
+      "MaxValue": 65535
+    },
+    "DbName": {
+      "Type": "String",
+      "AllowedPattern": "^[a-zA-Z_][a-zA-Z0-9_]*$"
+    },
+    "DatabaseSecretArn": {
+      "Type": "String",
+      "AllowedPattern": "^arn:aws:secretsmanager:(us-east-1|us-west-2):[0-9]{12}:secret:.+$"
+    },
+    "WebOrigin": {
+      "Type": "String",
+      "MinLength": 1
+    },
+    "Owner": {
+      "Type": "String",
+      "MinLength": 1
+    }
+  },
+  "Resources": {
+    "ImageFailures": {
+      "Type": "AWS::SQS::Queue",
+      "Properties": {
+        "QueueName": {
+          "Ref": "FailureQueueName"
+        },
+        "SqsManagedSseEnabled": true,
+        "MessageRetentionPeriod": 1209600,
+        "Tags": [
+          {
+            "Key": "Project",
+            "Value": "real-estate-portal"
+          },
+          {
+            "Key": "Owner",
+            "Value": {
+              "Ref": "Owner"
+            }
+          }
+        ]
+      }
+    },
+    "WorkerLogs": {
+      "Type": "AWS::Logs::LogGroup",
+      "Properties": {
+        "LogGroupName": {
+          "Fn::Sub": "/aws/lambda/${ImageIngesterFunctionName}"
+        },
+        "RetentionInDays": 14,
+        "Tags": [
+          {
+            "Key": "Project",
+            "Value": "real-estate-portal"
+          },
+          {
+            "Key": "Owner",
+            "Value": {
+              "Ref": "Owner"
+            }
+          }
+        ]
+      }
+    },
+    "ImageIngester": {
+      "Type": "AWS::Lambda::Function",
+      "DependsOn": [
+        "WorkerLogs"
+      ],
+      "Properties": {
+        "FunctionName": {
+          "Ref": "ImageIngesterFunctionName"
+        },
+        "Runtime": "nodejs22.x",
+        "Handler": "ingester.handler",
+        "Role": {
+          "Ref": "LambdaRoleArn"
+        },
+        "MemorySize": 1024,
+        "Timeout": 60,
+        "Code": {
+          "S3Bucket": {
+            "Ref": "ArtifactBucketName"
+          },
+          "S3Key": {
+            "Ref": "ArtifactKey"
+          }
+        },
+        "VpcConfig": {
+          "SubnetIds": {
+            "Ref": "PrivateSubnetIds"
+          },
+          "SecurityGroupIds": {
+            "Ref": "LambdaSecurityGroupIds"
+          }
+        },
+        "Environment": {
+          "Variables": {
+            "NODE_ENV": "production",
+            "MEDIA_BUCKET": {
+              "Ref": "MediaBucketName"
+            },
+            "DB_HOST": {
+              "Ref": "DbHost"
+            },
+            "DB_PORT": {
+              "Ref": "DbPort"
+            },
+            "DB_NAME": {
+              "Ref": "DbName"
+            },
+            "DB_SSL": "true",
+            "DB_USER": {
+              "Fn::Sub": "{{resolve:secretsmanager:${DatabaseSecretArn}:SecretString:username}}"
+            },
+            "DB_PASSWORD": {
+              "Fn::Sub": "{{resolve:secretsmanager:${DatabaseSecretArn}:SecretString:password}}"
+            },
+            "MAX_IMAGE_BYTES": "5242880",
+            "REKOGNITION_MIN_CONFIDENCE": "75",
+            "MODERATION_MIN_CONFIDENCE": "60",
+            "MODERATION_BLOCK_THRESHOLD": "80"
+          }
+        },
+        "Tags": [
+          {
+            "Key": "Project",
+            "Value": "real-estate-portal"
+          },
+          {
+            "Key": "Owner",
+            "Value": {
+              "Ref": "Owner"
+            }
+          }
+        ]
+      }
+    },
+    "WorkerAsync": {
+      "Type": "AWS::Lambda::EventInvokeConfig",
+      "Properties": {
+        "FunctionName": {
+          "Ref": "ImageIngester"
+        },
+        "Qualifier": "$LATEST",
+        "MaximumRetryAttempts": 2,
+        "MaximumEventAgeInSeconds": 3600,
+        "DestinationConfig": {
+          "OnFailure": {
+            "Destination": {
+              "Fn::GetAtt": [
+                "ImageFailures",
+                "Arn"
+              ]
+            }
+          }
+        }
+      }
+    },
+    "S3InvokePermission": {
+      "Type": "AWS::Lambda::Permission",
+      "Properties": {
+        "Action": "lambda:InvokeFunction",
+        "FunctionName": {
+          "Ref": "ImageIngester"
+        },
+        "Principal": "s3.amazonaws.com",
+        "SourceAccount": {
+          "Ref": "AWS::AccountId"
+        },
+        "SourceArn": {
+          "Fn::Sub": "arn:${AWS::Partition}:s3:::${MediaBucketName}"
+        }
+      }
+    },
+    "MediaBucket": {
+      "Type": "AWS::S3::Bucket",
+      "DependsOn": [
+        "S3InvokePermission",
+        "WorkerAsync"
+      ],
+      "DeletionPolicy": "Retain",
+      "UpdateReplacePolicy": "Retain",
+      "Properties": {
+        "BucketName": {
+          "Ref": "MediaBucketName"
+        },
+        "PublicAccessBlockConfiguration": {
+          "BlockPublicAcls": true,
+          "BlockPublicPolicy": true,
+          "IgnorePublicAcls": true,
+          "RestrictPublicBuckets": true
+        },
+        "OwnershipControls": {
+          "Rules": [
+            {
+              "ObjectOwnership": "BucketOwnerEnforced"
+            }
+          ]
+        },
+        "BucketEncryption": {
+          "ServerSideEncryptionConfiguration": [
+            {
+              "ServerSideEncryptionByDefault": {
+                "SSEAlgorithm": "AES256"
+              }
+            }
+          ]
+        },
+        "VersioningConfiguration": {
+          "Status": "Enabled"
+        },
+        "CorsConfiguration": {
+          "CorsRules": [
+            {
+              "AllowedOrigins": [
+                {
+                  "Ref": "WebOrigin"
+                }
+              ],
+              "AllowedMethods": [
+                "PUT",
+                "GET",
+                "HEAD"
+              ],
+              "AllowedHeaders": [
+                "*"
+              ],
+              "ExposedHeaders": [
+                "ETag"
+              ],
+              "MaxAge": 300
+            }
+          ]
+        },
+        "NotificationConfiguration": {
+          "LambdaConfigurations": [
+            {
+              "Event": "s3:ObjectCreated:*",
+              "Function": {
+                "Fn::GetAtt": [
+                  "ImageIngester",
+                  "Arn"
+                ]
+              },
+              "Filter": {
+                "S3Key": {
+                  "Rules": [
+                    {
+                      "Name": "prefix",
+                      "Value": "listings/"
+                    }
+                  ]
+                }
+              }
+            }
+          ]
+        },
+        "Tags": [
+          {
+            "Key": "Project",
+            "Value": "real-estate-portal"
+          },
+          {
+            "Key": "Owner",
+            "Value": {
+              "Ref": "Owner"
+            }
+          }
+        ]
+      }
+    }
+  },
+  "Outputs": {
+    "MediaBucketName": {
+      "Value": {
+        "Ref": "MediaBucket"
+      }
+    },
+    "ImageIngesterFunctionName": {
+      "Value": {
+        "Ref": "ImageIngester"
+      }
+    },
+    "ImageIngesterArn": {
+      "Value": {
+        "Fn::GetAtt": [
+          "ImageIngester",
+          "Arn"
+        ]
+      }
+    },
+    "FailureQueueUrl": {
+      "Value": {
+        "Ref": "ImageFailures"
+      }
+    }
+  }
+}

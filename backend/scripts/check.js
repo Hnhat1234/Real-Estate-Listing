@@ -21,4 +21,5 @@ function checkFile(file) {
 for (const file of fs.readdirSync(root).filter((name) => name.endsWith('.js'))) checkFile(path.join(root, file));
 checkDirectory(path.join(root, 'src'));
 checkDirectory(__dirname);
+checkDirectory(path.join(root, '../scripts'));
 console.log('Backend syntax checks passed.');

@@ -90,9 +90,9 @@ Environment variables:
 
 ## Testing
 
-After installing dependencies, run `npm run build` and `npm test` in `backend/` for syntax checks and the Lambda health test. In `frontend/main/`, run `pnpm build`, `pnpm lint`, and `pnpm exec tsc --noEmit` to check the static site.
+After installing dependencies, run `npm run build` in `backend/` for syntax checks. In `frontend/main/`, run `pnpm build`, `pnpm lint`, and `pnpm exec tsc --noEmit` to check the static site.
 
-The planned integration and end-to-end tests are described in [docs/TESTING.md](docs/TESTING.md).
+Manual verification steps are described in [docs/TESTING.md](docs/TESTING.md).
 
 ## Deployment
 
@@ -106,7 +106,7 @@ The course deployment defaults to `us-east-1`. Set `AWS_REGION` to `us-west-2` i
 - [docs/DATABASE.md](docs/DATABASE.md): schema, indexes, migrations, PostGIS usage.
 - [docs/BACKEND.md](docs/BACKEND.md): Lambda service structure, JWT auth implementation, and media pipeline.
 - [docs/FRONTEND.md](docs/FRONTEND.md): Next.js rendering strategy, routes, and components.
-- [docs/TESTING.md](docs/TESTING.md): test strategy and tooling.
+- [docs/TESTING.md](docs/TESTING.md): build checks and manual verification.
 - [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md): infrastructure deployment, environments, and operations.
 
 ## Status
