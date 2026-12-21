@@ -42,6 +42,14 @@ fi
 
 account="$(aws sts get-caller-identity --query Account --output text)"
 lambda_arn="arn:aws:lambda:${AWS_REGION}:${account}:function:${LAMBDA_FUNCTION_NAME}"
+if [[ -n "${IMAGE_LAMBDA_FUNCTION_NAME:-}" ]]; then
+  image_arn="$(aws lambda get-function --function-name "$IMAGE_LAMBDA_FUNCTION_NAME" \
+    --query Configuration.FunctionArn --output text)"
+  if [[ "$image_arn" == "$lambda_arn" || "$image_arn" == "$lambda_arn":* ]]; then
+    echo "Image and backend Lambda functions must differ." >&2
+    exit 1
+  fi
+fi
 cors="$(jq -nc \
   --arg origins "$CORS_ALLOW_ORIGIN" \
   '{AllowOrigins: ($origins | split(",")), AllowMethods: ["GET","POST","PATCH","DELETE","OPTIONS"], AllowHeaders: ["Authorization","Content-Type"]}')"
@@ -61,12 +69,18 @@ else
   echo "Updating API '${API_NAME}' (${api_id})."
 fi
 
-integration_id="$(aws apigatewayv2 get-integrations \
+# Update the integration owned by the default route. The first AWS_PROXY
+# integration may belong to the public image Lambda.
+route_key='$default'
+default_target="$(aws apigatewayv2 get-routes \
   --api-id "$api_id" \
   --max-results 500 \
-  --query "Items[?IntegrationType=='AWS_PROXY'].IntegrationId | [0]" \
+  --query "Items[?RouteKey=='${route_key}'].Target | [0]" \
   --output text)"
-[[ "$integration_id" == "None" ]] && integration_id=""
+integration_id=""
+if [[ "$default_target" == integrations/* ]]; then
+  integration_id="${default_target#integrations/}"
+fi
 
 if [[ -z "$integration_id" ]]; then
   integration_id="$(aws apigatewayv2 create-integration \
@@ -85,7 +99,6 @@ else
   echo "Updated Lambda integration (${integration_id})."
 fi
 
-route_key='$default'
 route_id="$(aws apigatewayv2 get-routes \
   --api-id "$api_id" \
   --max-results 500 \
@@ -121,6 +134,43 @@ if aws lambda get-function --function-name "$LAMBDA_FUNCTION_NAME" >/dev/null 2>
   echo "Granted API Gateway invoke permission."
 else
   echo "Lambda '${LAMBDA_FUNCTION_NAME}' not found; skipping invoke permission." >&2
+fi
+
+if [[ -n "${IMAGE_LAMBDA_FUNCTION_NAME:-}" ]]; then
+  image_integration="$(aws apigatewayv2 get-integrations --api-id "$api_id" \
+    --query "Items[?IntegrationType=='AWS_PROXY' && IntegrationUri=='${image_arn}' && PayloadFormatVersion=='2.0'].IntegrationId | [0]" \
+    --output text)"
+  if [[ -z "$image_integration" || "$image_integration" == "None" ]]; then
+    image_integration="$(aws apigatewayv2 create-integration --api-id "$api_id" \
+      --integration-type AWS_PROXY --integration-uri "$image_arn" --payload-format-version 2.0 \
+      --query IntegrationId --output text)"
+  fi
+
+  for prefix in '' /v1; do
+    for path in '/listings/{id}/images/{imageId}/complete' '/admin/images/{imageId}/reprocess'; do
+      image_route="POST ${prefix}${path}"
+      # Scope Gateway permission to the image routes on this API. AWS resource
+      # policies express path parameters as wildcards.
+      permission_path="${prefix}${path//\{id\}/\*}"
+      permission_path="${permission_path//\{imageId\}/\*}"
+      permission_id="apigateway-${api_id}-${prefix#/}-${path##*/}"
+      if ! aws lambda get-policy --function-name "$IMAGE_LAMBDA_FUNCTION_NAME" --output json |
+        jq -e --arg sid "$permission_id" '.Policy | fromjson | .Statement | any(.Sid == $sid)' >/dev/null; then
+        aws lambda add-permission --function-name "$IMAGE_LAMBDA_FUNCTION_NAME" \
+          --statement-id "$permission_id" --action lambda:InvokeFunction --principal apigateway.amazonaws.com \
+          --source-arn "arn:aws:execute-api:${AWS_REGION}:${account}:${api_id}/*/POST${permission_path}" >/dev/null
+      fi
+      image_route_id="$(aws apigatewayv2 get-routes --api-id "$api_id" \
+        --query "Items[?RouteKey=='${image_route}'].RouteId | [0]" --output text)"
+      if [[ -z "$image_route_id" || "$image_route_id" == "None" ]]; then
+        aws apigatewayv2 create-route --api-id "$api_id" \
+          --route-key "$image_route" --target "integrations/${image_integration}" >/dev/null
+      else
+        aws apigatewayv2 update-route --api-id "$api_id" \
+          --route-id "$image_route_id" --target "integrations/${image_integration}" >/dev/null
+      fi
+    done
+  done
 fi
 
 stage="$(aws apigatewayv2 get-stages \

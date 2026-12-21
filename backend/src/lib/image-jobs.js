@@ -1,9 +1,14 @@
 const { getConfig } = require('./config');
 const { AppError } = require('./errors');
+const { deferImageJob } = require('./image-request');
 
 let client;
 
 async function enqueueImage(imageId, processingVersion) {
+  if (deferImageJob(imageId, processingVersion)) return;
+  if (process.env.AWS_LAMBDA_FUNCTION_NAME) {
+    throw new AppError('IMAGE_PROCESSOR_UNAVAILABLE', 503, 'Route this request through the public image Lambda.');
+  }
   const functionName = process.env.IMAGE_INGESTER_FUNCTION_NAME;
   if (!functionName) throw new AppError('IMAGE_PROCESSOR_UNAVAILABLE', 503, 'Image processor is not configured.');
   const { LambdaClient, InvokeCommand } = await import('@aws-sdk/client-lambda');

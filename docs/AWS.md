@@ -12,8 +12,8 @@ Deploy the course project to AWS Learner Lab. Use `us-east-1` by default or `us-
 
 - Two AZs, one public and one private subnet per AZ. RDS subnet group spans both private subnets.
 - RDS is not publicly accessible. Security group ingress only from the Lambda security group on 5432.
-- Three Lambda functions: the API and ingester Lambdas run inside the VPC for RDS access; the authorizer Lambda runs outside the VPC.
-- Private-subnet Lambdas reach AWS APIs through VPC endpoints: S3 gateway endpoint, plus interface endpoints for Secrets Manager, Rekognition, SES, and CloudWatch Logs. No NAT Gateway.
+- API Gateway sends normal requests to the backend Lambda inside the VPC and sends the existing image completion and reprocess routes to `public_lambda` outside it.
+- Only `public_lambda` calls Rekognition. It invokes the private backend to check access and save image results. The private backend uses an S3 Gateway Endpoint for S3 operations. This flow uses no NAT. See [public image Lambda setup](../public_lambda/README.md).
 - CloudFront for serving S3 and interact with API Gateway.
 
 ## Services
@@ -26,8 +26,8 @@ Deploy the course project to AWS Learner Lab. Use `us-east-1` by default or `us-
 | **API Gateway** | HTTP API, stage `v1`, Lambda authorizer, per-route throttling | CORS restricted to the site origin |
 | **Lambda — authorizer** | Node.js `nodejs22.x`, 256 MB, 2 s timeout, result cache 300 s | Verifies HS256 JWTs outside the VPC |
 | **Lambda — API** | Node.js `nodejs22.x`, 512 MB, 10 s timeout, esbuild bundle | Handles all REST routes including `/auth/*` |
-| **Lambda — ingester** | Node.js `nodejs22.x`, 1024 MB, 60 s timeout. Trigger on `s3:ObjectCreated:*` in the media bucket with object key prefix `listings/` | Keep the bucket and function in the same region |
-| **Rekognition** | `DetectLabels` (MaxLabels 20, MinConfidence from env), `DetectModerationLabels` (MinConfidence 60) | Called by the ingester only |
+| **Lambda — public image worker** | Node.js `nodejs22.x`, outside the project VPC. Receives the existing image processing routes and S3 `ObjectCreated` for `listings/` | Invokes the private backend for database work |
+| **Rekognition** | `DetectLabels` (MaxLabels 20), `DetectModerationLabels` | Called by `public_lambda` |
 | **RDS** | PostgreSQL 16, `db.t4g.micro` dev / `db.t4g.medium` prod, Multi-AZ in prod, 7-day PITR | `postgis`, `pg_trgm` extensions |
 | **Secrets Manager** | Database credentials and the JWT signing key | Lambdas read credentials at runtime for the private RDS endpoint |
 | **SES** | *(optional)* Verified domain identity for reset/verification emails | If unset, tokens are logged locally only in `dev` |
@@ -65,8 +65,8 @@ Stack dependencies: `NetworkStack` → `DataStack` → `ApiStack`; `AuthStack` a
 1. Browser calls `POST /listings/{id}/images` with file metadata.
 2. API Lambda validates ownership and MIME type, writes a `pending` `listing_images` row, and returns a presigned `PUT` URL (5-minute expiry, key `listings/{listingId}/{imageId}.{ext}`).
 3. Browser uploads directly to S3.
-4. The media bucket sends `s3:ObjectCreated:*` notifications to the ingester Lambda for object keys starting with `listings/`.
-5. Ingester calls `DetectLabels` and `DetectModerationLabels`.
+4. The media bucket sends `s3:ObjectCreated:*` notifications to the public image Lambda for object keys starting with `listings/`.
+5. The public Lambda checks for pending work through the backend, calls `DetectLabels` and `DetectModerationLabels`, and submits the result to the backend for persistence.
 6. If moderation confidence ≥ `MODERATION_BLOCK_THRESHOLD`, the image is marked `rejected`, the private source is retained for Admin review. Otherwise labels are written to `image_labels` and the image becomes `ready`.
 7. The frontend polls `GET /listings/{id}` (or refreshes) to see labels.
 
@@ -84,7 +84,7 @@ For Learner Lab, use the supplied roles and verify their permissions before depl
 | --- | --- |
 | Authorizer Lambda | `secretsmanager:GetSecretValue` for the JWT signing secret, logs scoped to its log group, `xray:PutTraceSegments` |
 | API Lambda | `s3:PutObject` on `media/listings/*` (presign), `s3:GetObject` on media, access to the private RDS endpoint (database credentials from env or Secrets Manager), Secrets Manager read for the JWT secret, `ses:SendEmail` on the verified identity (if enabled), logs, X-Ray |
-| Ingester Lambda | `s3:GetObject`, `s3:DeleteObject` on media, `rekognition:DetectLabels`, `rekognition:DetectModerationLabels`, access to the private RDS endpoint (database credentials from env or Secrets Manager), logs, X-Ray |
+| Public image Lambda | `s3:GetObject` and `s3:GetObjectVersion` on media `listings/*`, `rekognition:DetectLabels`, `rekognition:DetectModerationLabels`, `lambda:InvokeFunction` on the backend and itself, and logs |
 | GitHub Actions | OIDC trust to a deploy role: `cloudformation:*`, `s3:*` on CDK staging bucket, `iam:PassRole` limited to CDK roles |
 | CloudFront | OAC read on the web bucket only |
 

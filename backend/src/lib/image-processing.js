@@ -2,6 +2,8 @@ const { getPool, withTransaction } = require('./db');
 const { getConfig } = require('./config');
 const s3 = require('./s3');
 const rekognition = require('./rekognition');
+const { requestAnalysis } = require('./image-request');
+const { isUuid } = require('./validation');
 
 function isMissingObject(err) {
   return err?.$metadata?.httpStatusCode === 404 || ['NotFound', 'NoSuchKey'].includes(err?.name);
@@ -36,6 +38,11 @@ function skippedImage(image) {
 }
 
 async function analyzeSource(image) {
+  const supplied = requestAnalysis(image);
+  if (supplied) return imageResult(supplied);
+  if (process.env.AWS_LAMBDA_FUNCTION_NAME) {
+    throw new Error('Image analysis must run in the public Lambda.');
+  }
   let object;
   try {
     object = await s3.getObjectBytes(image.s3_key);
@@ -46,12 +53,21 @@ async function analyzeSource(image) {
   if (!validImageMetadata(object)) {
     return { object, labels: [], status: 'rejected', reason: 'Unsupported image format or size' };
   }
-  const analysis = await rekognition.analyzeImage(object.bytes);
+  return imageResult({ ...await rekognition.analyzeImage(object.bytes), metadata: object });
+}
+
+function imageResult({ metadata: object, blocked, labels, reason }) {
+  if (typeof blocked !== 'boolean' || !Array.isArray(labels) || (!blocked && !object)) {
+    throw new Error('Invalid image analysis result.');
+  }
+  if (object && !validImageMetadata(object)) {
+    return { object, labels: [], status: 'rejected', reason: 'Unsupported image format or size' };
+  }
   return {
     object,
-    labels: analysis.labels,
-    status: analysis.blocked ? 'rejected' : 'ready',
-    reason: analysis.blocked ? 'Content moderation threshold exceeded' : null,
+    labels,
+    status: blocked ? 'rejected' : 'ready',
+    reason: blocked ? reason || 'Content moderation threshold exceeded' : null,
   };
 }
 
@@ -63,12 +79,16 @@ async function processImage(imageId, expectedVersion) {
   if (!canProcess(snapshot, expectedVersion)) return skippedImage(snapshot);
 
   // Network calls must not hold a database connection or block manual review.
-  const { object, labels, status, reason } = await analyzeSource(snapshot);
+  return saveAnalysis(snapshot, await analyzeSource(snapshot));
+}
+
+async function saveAnalysis(snapshot, { object, labels, status, reason }) {
+  const imageId = snapshot.id;
   return withTransaction(async (client) => {
     const image = await lockImage(client, imageId);
     if (!image) return { found: false };
     // A manual decision, new generation, or duplicate worker may have won meanwhile.
-    if (!canProcess(image, snapshot.processing_version)) return skippedImage(image);
+    if (!canProcess(image, snapshot.processing_version) || image.s3_key !== snapshot.s3_key) return skippedImage(image);
     await client.query('DELETE FROM image_labels WHERE image_id=$1', [imageId]);
     for (const label of labels) {
       await client.query(`INSERT INTO image_labels (image_id,name,confidence,parent_name,taxonomy_level)
@@ -84,4 +104,26 @@ async function processImage(imageId, expectedVersion) {
   });
 }
 
-module.exports = { lockImage, processImage, isMissingObject, validImageMetadata };
+async function prepareAnalysis({ key, imageId, processingVersion }) {
+  if (key === undefined) {
+    if (!isUuid(imageId) || !isUuid(processingVersion)) throw new Error('Invalid image job.');
+  } else if (typeof key !== 'string' || !key.startsWith('listings/') || key.length > 1024) {
+    throw new Error('Invalid object key.');
+  }
+  const filter = key === undefined ? 'i.id=$1' : 'i.s3_key=$1';
+  const { rows } = await getPool().query(`SELECT i.* FROM listing_images i
+    JOIN listings l ON l.id=i.listing_id WHERE ${filter} AND l.deleted_at IS NULL`, [key ?? imageId]);
+  const image = rows[0];
+  if (!image) return { found: false };
+  if (!canProcess(image, processingVersion)) return skippedImage(image);
+  return { found: true, imageId: image.id, key: image.s3_key, processingVersion: image.processing_version };
+}
+
+function applyAnalysis({ imageId, key, processingVersion, result }) {
+  if (!isUuid(imageId) || !isUuid(processingVersion) || typeof key !== 'string') {
+    throw new Error('Invalid image result.');
+  }
+  return saveAnalysis({ id: imageId, s3_key: key, processing_version: processingVersion }, imageResult(result));
+}
+
+module.exports = { lockImage, processImage, prepareAnalysis, applyAnalysis, isMissingObject, validImageMetadata };

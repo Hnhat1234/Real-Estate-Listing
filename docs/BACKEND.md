@@ -32,7 +32,7 @@ backend/
 ├── app.js                    # Express app: request ID, CORS, JSON parsing, health route,
 │                             # mounts auth, listing, admin, and location routers at / and /v1
 ├── lambda.js                 # Lambda entry: serverless-http wrapper, strips API Gateway stage prefix
-├── ingester.js               # Lambda entry: S3 ObjectCreated image ingester (Rekognition)
+├── ingester.js               # Local image event adapter used for backend development and tests
 ├── migrate.js                # Lambda entry: migration handler ({ok, action, results|migrations})
 ├── package.json              # Scripts and dependencies (express, jose, pg, serverless-http, AWS SDK v3)
 ├── scripts/
@@ -96,7 +96,7 @@ Notes:
 
 - Admin account, listing, and image administration and location suggestions are implemented. Curated location data still needs to be imported.
 - Auth routes contain handlers directly. Listing services separate listing management, search, and images; shared lookups and serializers avoid duplicate SQL projections and response mapping. Existing callers use `service.js` as the public entry point.
-- `lambda.js` is the API Lambda entry, `ingester.js` the S3-event ingester Lambda entry, and `migrate.js` the migration Lambda entry.
+- `lambda.js` is the private API Lambda entry, `public_lambda/handler.js` handles image processing on AWS, and `migrate.js` is the migration Lambda entry.
 - The database connection is a module-scoped `pg.Pool` (max 1) connecting directly to the private RDS PostgreSQL/PostGIS endpoint using env credentials; no RDS Proxy is used.
 
 ## Guest — Public APIs
@@ -623,7 +623,7 @@ System entry points for event triggers and deployment
 | Entry point | Caller | Purpose | Status |
 | --- | --- | --- | --- |
 | `GET /health` | Health checker or operator | Check API responsiveness. RDS connectivity requires a separate check. | ☑ Implemented |
-| `ingester.handler` | S3 `ObjectCreated` events with prefix `listings/` | Call Rekognition and update images and labels in RDS. | ☑ Implemented, AWS deployment and trigger verification pending |
+| `public_lambda/handler.handler` | S3 `ObjectCreated` events with prefix `listings/` | Call Rekognition and invoke the private backend to update images and labels in RDS. | ☑ Implemented, AWS deployment and trigger verification pending |
 | `migrate.handler` | Deployment workflow or operator | Apply migrations or report migration status. | ☑ Handler and workflow implemented, Learner Lab execution verification pending |
 
 ### FE_19 — Image labeling and moderation
@@ -636,9 +636,9 @@ System entry points for event triggers and deployment
 - **Role:** Agent, Admin (listing owner; processing is automatic)
 - **Depend on:** FE_18 (uploaded object and `pending` image row), S3 event notification, Rekognition
 - **Flow:**
-  1. S3 sends an `ObjectCreated` event for keys under `listings/` to the ingester Lambda.
-  2. Ingester decodes/validates the key, reads the object metadata, and calls Rekognition `DetectLabels` and `DetectModerationLabels`.
-  3. If moderation confidence meets the block threshold, ingester retains the private source, marks the image `rejected`, and records a reason and processing timestamp.
+  1. S3 sends an `ObjectCreated` event for keys under `listings/` to the public image Lambda.
+  2. The public Lambda checks pending work through the backend, reads object metadata, and calls Rekognition `DetectLabels` and `DetectModerationLabels`.
+  3. If moderation confidence meets the block threshold, the backend marks the image `rejected`, records a reason and processing timestamp, and retains the private source.
   4. Otherwise, in one transaction it stores labels in `image_labels`, marks the image `ready`, and records the processing timestamp. Image dimensions remain nullable until dimension extraction is implemented.
   5. Owner sees image status and label chips after the frontend polls `GET /listings/{id}` (or calls the complete endpoint after 60 seconds).
 - **Exception Flow:**
@@ -651,8 +651,8 @@ System entry points for event triggers and deployment
 ### Image moderation implementation and AWS setup
 
 - Apply migration `0003_image_moderation.sql` before using image processing or the image Admin APIs. It adds generation tokens, review fields, reprocess request time, and an audit table. Existing image rows receive generation UUIDs automatically.
-- Upload validation accepts JPEG and PNG up to 5 MiB, matching the current Rekognition `Image.Bytes` calls. `MAX_IMAGE_BYTES` can lower the limit. Dimensions remain nullable until image dimension extraction is implemented.
-- Set `IMAGE_INGESTER_FUNCTION_NAME` on the API Lambda to the deployed function using `ingester.handler`. Grant its existing execution role permission to invoke that function and provide network access to the Lambda API. Configure S3, Rekognition, RDS access, retries, and a failed-event destination for the ingester.
+- Upload validation accepts JPEG and PNG up to 5 MiB. `MAX_IMAGE_BYTES` can lower the limit. Dimensions remain nullable until image dimension extraction is implemented.
+- Route the existing completion and reprocess endpoints to the public image Lambda, following [the public image Lambda setup](../public_lambda/README.md). The private backend continues to authorize requests and persist image results.
 - Reprocess sends `{ imageId, processingVersion }` with asynchronous invocation. A `202` response confirms delivery acceptance. A delivery failure returns `503 IMAGE_PROCESSOR_UNAVAILABLE` and leaves the pending generation available for retry through the same endpoint. Monitor failed events and retry if automatic delivery is exhausted.
 - Retain source files in a private media bucket to support review. Restrict direct bucket/CDN access to pending/rejected files. Previously issued signed URLs remain usable until expiry, so short URL lifetimes and storage access configuration matter when removing access.
 - Approve/reprocess checks source existence and supported metadata. Legacy rejected images already deleted from S3 need a new upload. Reject records a decision without deleting the source. Owners can still explicitly delete their images.
@@ -705,7 +705,7 @@ Registration, password recovery, password reset, and email verification APIs hav
 | `PORT` | `3001` (local server) |
 | `AWS_REGION` / `AWS_DEFAULT_REGION` | `us-east-1` (S3 and Rekognition clients) |
 | `MEDIA_BUCKET` | Required private bucket for image upload, review, and processing |
-| `IMAGE_INGESTER_FUNCTION_NAME` | Required on the API Lambda for asynchronous reprocessing |
+| `IMAGE_INGESTER_FUNCTION_NAME` | Optional legacy queue target for standalone local Express |
 | `MEDIA_PUBLIC_BASE_URL` | Optional public/CDN base URL for media; otherwise presigned GET URLs are generated |
 | `MEDIA_UPLOAD_TTL_SECONDS` | `300` |
 | `MAX_IMAGE_BYTES` | `5242880` (5 MiB hard maximum, configurable lower) |
@@ -715,7 +715,7 @@ Registration, password recovery, password reset, and email verification APIs hav
 | `MODERATION_BLOCK_THRESHOLD` | `80` |
 | `SES_FROM_EMAIL` | Presence suppresses dev token logging |
 
-The database pool connects directly to the configured RDS PostgreSQL/PostGIS endpoint with `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, and `DB_PASSWORD`. No RDS Proxy is used; `DB_SSL` controls TLS and enables it automatically for `*.rds.amazonaws.com` hosts. Media uploads use presigned PUT URLs generated by the API Lambda; the browser uploads directly to the private S3 media bucket, and the S3 event invokes `ingester.js` to call Rekognition and update RDS.
+The database pool uses its configured `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, and `DB_PASSWORD`. `DB_SSL` controls TLS and enables it automatically for `*.rds.amazonaws.com` hosts. The browser uploads to the private media bucket with a presigned PUT URL. S3 invokes `public_lambda`, which calls Rekognition and sends the result to the private backend.
 
 ### Database migrations
 

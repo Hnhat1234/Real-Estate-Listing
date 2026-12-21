@@ -40,12 +40,13 @@ flowchart LR
   P --> DB[(RDS PostgreSQL/PostGIS)]
   L -.->|returns presigned URL via API Gateway| U
   U -->|PUT presigned| S3M[(S3: media)]
-  S3M -->|ObjectCreated on listings/| LI[Lambda: image ingester]
+  APIGW -->|Image completion and reprocess| LI[Public Lambda: image processing]
+  S3M -->|ObjectCreated on listings/| LI
   LI --> R[Rekognition]
-  LI --> P
+  LI -->|Authorize and save results| L
 ```
 
-The browser uploads photos directly to S3. An `ObjectCreated` event for the `listings/` key prefix triggers the ingester Lambda to run Rekognition and save the results. If Learner Lab cannot provision RDS Proxy, the Lambdas connect to the private RDS instance endpoint and read database credentials from Secrets Manager. See [docs/AWS.md](docs/AWS.md).
+The browser uploads photos directly to S3. The public image Lambda receives events under `listings/` and the existing image completion and reprocess routes. It calls Rekognition and sends results to the private backend. Other API requests go directly to the backend. See [public image Lambda setup](public_lambda/README.md).
 
 ## Directory Structure
 
@@ -111,7 +112,7 @@ The course deployment defaults to `us-east-1`. Set `AWS_REGION` to `us-west-2` i
 
 ## Status
 
-The repo has an Express Lambda handler serving `GET /health`, authentication, listing CRUD and public listing APIs, listing-image management, and an S3-event image ingester. The Next.js app currently contains auth pages and a dashboard shell; listing UI pages are planned. GitHub Actions previously updated Lambda and API Gateway and synced the static site to S3 in `ap-southeast-2`. The Learner Lab deployment is unverified. CDK stacks are still planned. See [deployment status](docs/DEPLOYMENT.md#current-status).
+The repo has an Express Lambda handler serving `GET /health`, authentication, listing CRUD and public listing APIs, and listing-image management. Rekognition processing is packaged separately under `public_lambda`. The Next.js app currently contains auth pages and a dashboard shell; listing UI pages are planned. GitHub Actions previously updated Lambda and API Gateway and synced the static site to S3 in `ap-southeast-2`. The Learner Lab deployment is unverified. CDK stacks are still planned. See [deployment status](docs/DEPLOYMENT.md#current-status).
 
 ## Contributing
 

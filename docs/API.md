@@ -130,7 +130,7 @@ Manual moderation accepts `{ "decision": "approve", "reason": "Reviewed by admin
 
 Approval and reprocessing require a source object on S3 and supported JPEG/PNG metadata within the 5 MiB limit. Missing sources return `409 IMAGE_SOURCE_MISSING`; unsupported sources return `409 INVALID_IMAGE_SOURCE`. Manual rejection remains available for a missing source. Invalid IDs/payloads return `400`, inaccessible or missing image records return `404 IMAGE_NOT_FOUND`, invalid sessions return `401`, and non-Admin callers return `403`.
 
-Reprocess delivers `{ imageId, processingVersion }` to `IMAGE_INGESTER_FUNCTION_NAME` through Lambda asynchronous invocation. A delivery/configuration failure returns `503 IMAGE_PROCESSOR_UNAVAILABLE`. The pending generation and audit remain durable, and retrying the same endpoint resends the same generation without another audit entry. `202` confirms delivery acceptance, with completion observed through image detail. Configure Lambda retries and a failed-event destination for processing failures.
+After the backend commits, the public image Lambda queues `{ imageId, processingVersion }` through asynchronous self-invocation. A delivery/configuration failure returns `503 IMAGE_PROCESSOR_UNAVAILABLE`. The pending generation and audit remain durable, and retrying the same endpoint resends the same generation without another audit entry. `202` confirms delivery acceptance, with completion observed through image detail. Configure Lambda retries and a failed-event destination for processing failures. See [public image Lambda setup](../public_lambda/README.md).
 
 Image mutations and audit insertion commit together. Row locks and generation checks ensure that a delayed or duplicate worker cannot overwrite a manual decision. Sources rejected by the current worker or Admin are retained privately for review. Existing sources deleted by older code require another upload. Public listing details contain only ready images. Owner responses can show other statuses and reasons with null URLs. Review URLs are issued by the Admin detail endpoint. Previously issued signed URLs remain valid until expiration.
 
@@ -374,7 +374,7 @@ Partial update; only fields present are changed. `status` cannot be set directly
 ```
 
 2. Browser `PUT`s the file to `uploadUrl` with the returned headers. No auth header (the signature is the auth).
-3. S3 event triggers the ingester; the image moves `pending` → `ready` or `rejected`.
+3. The S3 event triggers the public image Lambda. It calls Rekognition and sends the result to the private backend. The image moves from `pending` to `ready` or `rejected`.
 4. If the S3 event has not arrived within 60 seconds, the client calls `POST .../images/{imageId}/complete`, which checks S3 `HeadObject` and processes synchronously.
 
 Limits: 30 images per listing, 5 MiB per image, `image/jpeg|png`. Exceeding limits returns `403 IMAGE_LIMIT_REACHED` or `400 VALIDATION_FAILED`.

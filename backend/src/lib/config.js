@@ -39,11 +39,6 @@ function getConfig() {
       maxImageBytes: Math.min(Number(process.env.MAX_IMAGE_BYTES || 5242880), 5242880),
       maxImagesPerListing: Number(process.env.MAX_IMAGES_PER_LISTING || 30),
     },
-    rekognition: {
-      minConfidence: Number(process.env.REKOGNITION_MIN_CONFIDENCE || 75),
-      moderationMinConfidence: Number(process.env.MODERATION_MIN_CONFIDENCE || 60),
-      moderationBlockThreshold: Number(process.env.MODERATION_BLOCK_THRESHOLD || 80),
-    },
     webOrigin: process.env.WEB_ORIGIN || 'http://localhost:3000',
     nodeEnv: process.env.NODE_ENV || 'development',
   };
