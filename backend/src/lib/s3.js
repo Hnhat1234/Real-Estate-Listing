@@ -1,4 +1,5 @@
 const { getConfig } = require('./config');
+const { requestOperation } = require('./image-request');
 
 let sdkPromise;
 function loadSdk() {
@@ -34,20 +35,29 @@ function encodeKey(key) {
 }
 
 async function presignPutUrl({ key, contentType, sizeBytes, expiresIn }) {
-  const [{ PutObjectCommand }, { getSignedUrl }] = await loadSdk();
   const { media } = getConfig();
+  const input = {
+    key,
+    contentType,
+    sizeBytes,
+    expiresIn: expiresIn || media.uploadExpiresSeconds,
+  };
+  const deferred = requestOperation('presignPut', input);
+  if (deferred) return deferred.value;
+  const [{ PutObjectCommand }, { getSignedUrl }] = await loadSdk();
   const command = new PutObjectCommand({
     Bucket: requireBucket(),
-    Key: key,
-    ContentType: contentType,
-    ContentLength: sizeBytes,
+    Key: input.key,
+    ContentType: input.contentType,
+    ContentLength: input.sizeBytes,
   });
-  return getSignedUrl(await getClient(), command, {
-    expiresIn: expiresIn || media.uploadExpiresSeconds,
-  });
+  return getSignedUrl(await getClient(), command, { expiresIn: input.expiresIn });
 }
 
 async function presignGetUrl(key, expiresIn = 3600) {
+  const input = { key, expiresIn };
+  const deferred = requestOperation('presignGet', input);
+  if (deferred) return deferred.value;
   const [{ GetObjectCommand }, { getSignedUrl }] = await loadSdk();
   const command = new GetObjectCommand({
     Bucket: requireBucket(),
@@ -57,6 +67,8 @@ async function presignGetUrl(key, expiresIn = 3600) {
 }
 
 async function headObject(key) {
+  const deferred = requestOperation('headObject', { key });
+  if (deferred) return deferred.value;
   const [{ HeadObjectCommand }] = await loadSdk();
   const response = await (await getClient()).send(
     new HeadObjectCommand({ Bucket: requireBucket(), Key: key }),
@@ -81,6 +93,8 @@ async function getObjectBytes(key) {
 }
 
 async function deleteObject(key) {
+  const deferred = requestOperation('deleteObject', { key });
+  if (deferred) return;
   const [{ DeleteObjectCommand }] = await loadSdk();
   await (await getClient()).send(
     new DeleteObjectCommand({ Bucket: requireBucket(), Key: key }),
@@ -96,7 +110,8 @@ async function resolveMediaUrl(key) {
   if (!media.bucket) return null;
   try {
     return await presignGetUrl(key);
-  } catch {
+  } catch (err) {
+    if (err?.code === 'IMAGE_OPERATION_REQUIRED') throw err;
     return `https://${media.bucket}.s3.${media.region}.amazonaws.com/${encodeKey(key)}`;
   }
 }

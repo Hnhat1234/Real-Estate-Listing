@@ -54,7 +54,7 @@ flowchart LR
   end
 ```
 
-CloudFront fronts the website bucket, image bucket, and API Gateway. API Gateway invokes the backend Lambda inside the VPC (direct RDS access, no RDS Proxy) for auth, listing/search/admin APIs, and database work, and the public image Lambda outside the VPC for image upload/object and processing routes. The public image Lambda is the only function that interacts with S3 and Rekognition (presigned uploads, media object checks/reads/deletes, and `DetectLabels`/`DetectModerationLabels`); it invokes the private backend for authentication, authorization, and database reads/writes. The browser uploads photos directly to S3, and S3 `ObjectCreated` events under `listings/` also trigger the public image Lambda. See [AWS architecture](docs/AWS.md) and [public image Lambda setup](public_lambda/README.md).
+CloudFront fronts the website bucket, image bucket, and API Gateway. API Gateway invokes the backend Lambda inside the VPC (direct RDS access, no RDS Proxy) for auth, listing/search/admin APIs, and database work, and the public image Lambda outside the VPC for image upload/object and processing routes. The public image Lambda is the only function that interacts with S3 and Rekognition (presigned uploads, media object checks/reads/deletes, and `DetectLabels`/`DetectModerationLabels`); it invokes the private backend for authentication, authorization, and database reads/writes. The browser uploads photos directly to S3, and S3 `ObjectCreated` events under `listings/` also trigger the public image Lambda. See [AWS architecture](docs/AWS.md).
 
 ## Directory Structure
 
@@ -105,7 +105,7 @@ The planned integration and end-to-end tests are described in [docs/TESTING.md](
 
 ## Deployment
 
-The course deployment defaults to `us-east-1`. Set `AWS_REGION` to `us-west-2` if using that region for all regional resources. Both GitHub Actions workflows give the repository variable `AWS_REGION` precedence over their `us-east-1` default. Use the provided `LabRole` for Lambda. See [deployment notes](docs/DEPLOYMENT.md#aws-learner-lab) for temporary credentials and the S3 photo trigger.
+The course deployment defaults to `us-east-1`. Set `AWS_REGION` to `us-west-2` if using that region for all regional resources. Both GitHub Actions workflows give the repository variable `AWS_REGION` precedence over their `us-east-1` default. Use the provided `LabRole` for Lambda.
 
 ## Documentation
 
@@ -119,7 +119,7 @@ The course deployment defaults to `us-east-1`. Set `AWS_REGION` to `us-west-2` i
 
 ## Status
 
-The repo has an Express Lambda handler serving `GET /health`, authentication, listing CRUD and public listing APIs, and listing-image management. Rekognition processing is packaged separately under `public_lambda`. The Next.js app currently contains auth pages and a dashboard shell; listing UI pages are planned. GitHub Actions previously updated Lambda and API Gateway and synced the static site to S3 in `ap-southeast-2`. The Learner Lab deployment is unverified. CDK stacks are still planned. See [deployment status](docs/DEPLOYMENT.md#current-status).
+The repo has an Express Lambda handler serving `GET /health`, authentication, listing CRUD and public listing APIs, and listing-image management. Rekognition processing is packaged separately under `public_lambda`. The Next.js app currently contains auth pages and a dashboard shell; listing UI pages are planned. GitHub Actions previously updated Lambda and API Gateway and synced the static site to S3 in `ap-southeast-2`. The Learner Lab deployment is unverified. CDK stacks are still planned.
 
 ## Contributing
 

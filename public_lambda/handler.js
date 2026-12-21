@@ -1,13 +1,93 @@
 const { LambdaClient, InvokeCommand } = require('@aws-sdk/client-lambda');
-const { S3Client, HeadObjectCommand } = require('@aws-sdk/client-s3');
+const {
+  S3Client,
+  HeadObjectCommand,
+  GetObjectCommand,
+  PutObjectCommand,
+  DeleteObjectCommand,
+} = require('@aws-sdk/client-s3');
+const { getSignedUrl } = require('@aws-sdk/s3-request-presigner');
 const { analyzeImage } = require('./rekognition');
 
 const region = process.env.AWS_REGION || process.env.AWS_DEFAULT_REGION || 'us-east-1';
 const lambda = new LambdaClient({ region });
 const s3 = new S3Client({ region });
-const uuid = '[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}';
-const imageKey = new RegExp(`^listings/${uuid}/${uuid}\\.(jpg|jpeg|png|webp)$`, 'i');
-const imageRoute = /^POST (?:\/v1)?\/(?:listings\/\{id\}\/images\/\{imageId\}\/complete|admin\/images\/\{imageId\}\/reprocess)$/;
+
+const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
+const imageKey = new RegExp(`^listings/${UUID}/${UUID}\\.(jpg|jpeg|png|webp)$`, 'i');
+const imageRoutes = [
+  /^POST (?:\/v1)?\/listings\/\{id\}\/images$/,
+  /^POST (?:\/v1)?\/listings\/\{id\}\/images\/\{imageId\}\/complete$/,
+  /^DELETE (?:\/v1)?\/listings\/\{id\}\/images\/\{imageId\}$/,
+  /^GET (?:\/v1)?\/admin\/images\/\{imageId\}$/,
+  /^PATCH (?:\/v1)?\/admin\/images\/\{imageId\}\/moderation$/,
+  /^POST (?:\/v1)?\/admin\/images\/\{imageId\}\/reprocess$/,
+];
+const allowedContentTypes = ['image/jpeg', 'image/png'];
+
+function maxImageBytes() {
+  const configured = Number(process.env.MAX_IMAGE_BYTES);
+  const limit = Number.isFinite(configured) && configured > 0 ? configured : 5 * 1024 * 1024;
+  return Math.min(limit, 5 * 1024 * 1024);
+}
+
+function requireBucket() {
+  const bucket = process.env.MEDIA_BUCKET;
+  if (!bucket) throw new Error('MEDIA_BUCKET is required.');
+  return bucket;
+}
+
+function assertImageKey(key) {
+  if (typeof key !== 'string' || !imageKey.test(key)) throw new Error('Invalid image object key.');
+}
+
+function validImageMetadata(metadata) {
+  const type = String(metadata?.contentType || '').split(';')[0].trim();
+  const size = Number(metadata?.contentLength);
+  return allowedContentTypes.includes(type) && Number.isFinite(size) && size > 0 && size <= maxImageBytes();
+}
+
+function isMissingError(err) {
+  return err?.$metadata?.httpStatusCode === 404 || err?.statusCode === 404 ||
+    ['NotFound', 'NoSuchKey'].includes(err?.name);
+}
+
+function serializeS3Error(err) {
+  const statusCode = Number(err?.$metadata?.httpStatusCode || err?.statusCode) || null;
+  return {
+    name: err?.name || 'Error',
+    message: err?.message || 'S3 operation failed.',
+    statusCode,
+  };
+}
+
+function restoreS3Error(details) {
+  const err = new Error(details?.message || 'S3 operation failed.');
+  err.name = details?.name || 'Error';
+  if (details?.statusCode) err.$metadata = { httpStatusCode: details.statusCode };
+  return err;
+}
+
+function canonicalJson(value) {
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(',')}]`;
+  if (value && typeof value === 'object') {
+    return `{${Object.keys(value).sort()
+      .map((key) => `${JSON.stringify(key)}:${canonicalJson(value[key])}`)
+      .join(',')}}`;
+  }
+  return JSON.stringify(value);
+}
+
+function operationSignature(operation) {
+  return `${operation?.name}:${canonicalJson(operation?.input)}`;
+}
+
+function requestError(status, code, message) {
+  const err = new Error(message);
+  err.httpStatus = status;
+  err.code = code;
+  return err;
+}
 
 async function invokeDatabase(payload) {
   const functionName = process.env.DATABASE_FUNCTION_NAME;
@@ -17,41 +97,145 @@ async function invokeDatabase(payload) {
     InvocationType: 'RequestResponse',
     Payload: Buffer.from(JSON.stringify(payload)),
   }));
-  if (result.StatusCode !== 200 || result.FunctionError) throw new Error('Image backend invocation failed.');
+  if (result.StatusCode !== 200 || result.FunctionError) {
+    throw new Error('Image backend invocation failed.');
+  }
   return JSON.parse(Buffer.from(result.Payload).toString('utf8'));
 }
 
-async function analyzeSource(key) {
-  const bucket = process.env.MEDIA_BUCKET;
-  if (!bucket || !imageKey.test(key)) throw new Error('Invalid image source configuration.');
-  let head;
+async function fetchHead(key) {
+  const bucket = requireBucket();
+  assertImageKey(key);
   try {
-    head = await s3.send(new HeadObjectCommand({ Bucket: bucket, Key: key }));
+    const head = await s3.send(new HeadObjectCommand({ Bucket: bucket, Key: key }));
+    return {
+      ok: true,
+      head: {
+        contentType: head.ContentType || '',
+        contentLength: Number(head.ContentLength),
+        versionId: head.VersionId && head.VersionId !== 'null' ? head.VersionId : null,
+      },
+    };
   } catch (err) {
-    if (err.$metadata?.httpStatusCode !== 404 && !['NotFound', 'NoSuchKey'].includes(err.name)) throw err;
-    return { blocked: true, labels: [], reason: 'Source image is missing' };
+    return { ok: false, error: serializeS3Error(err) };
   }
-  const metadata = { contentType: head.ContentType || '', contentLength: head.ContentLength };
-  const type = metadata.contentType.split(';')[0].trim();
-  if (!['image/jpeg', 'image/png'].includes(type) || !(metadata.contentLength > 0 && metadata.contentLength <= 5 * 1024 * 1024)) {
-    return { metadata, labels: [], blocked: true, reason: 'Unsupported image format or size' };
-  }
-  const object = { Bucket: bucket, Name: key };
-  if (head.VersionId && head.VersionId !== 'null') object.Version = head.VersionId;
-  return { metadata, ...await analyzeImage({ S3Object: object }) };
 }
 
-async function processImage(work) {
+async function analyzeSource(key, headCache) {
+  const bucket = requireBucket();
+  assertImageKey(key);
+  let headResult = headCache?.get(key);
+  if (!headResult) {
+    headResult = await fetchHead(key);
+    headCache?.set(key, headResult);
+  }
+  if (!headResult.ok) {
+    if (isMissingError(headResult.error)) {
+      return { blocked: true, labels: [], reason: 'Source image is missing' };
+    }
+    throw restoreS3Error(headResult.error);
+  }
+  const metadata = {
+    contentType: headResult.head.contentType,
+    contentLength: headResult.head.contentLength,
+  };
+  if (!validImageMetadata(metadata)) {
+    return { metadata, blocked: true, labels: [], reason: 'Unsupported image format or size' };
+  }
+  const input = { Bucket: bucket, Key: key };
+  if (headResult.head.versionId) input.VersionId = headResult.head.versionId;
+  let object;
+  try {
+    object = await s3.send(new GetObjectCommand(input));
+  } catch (err) {
+    if (isMissingError(err)) return { blocked: true, labels: [], reason: 'Source image is missing' };
+    throw err;
+  }
+  const bytes = Buffer.from(await object.Body.transformToByteArray());
+  const actual = {
+    contentType: object.ContentType || metadata.contentType,
+    contentLength: Number(object.ContentLength ?? bytes.length),
+  };
+  if (!validImageMetadata(actual) || bytes.length > maxImageBytes()) {
+    return { metadata: actual, blocked: true, labels: [], reason: 'Unsupported image format or size' };
+  }
+  return { metadata: actual, ...await analyzeImage({ Bytes: bytes }) };
+}
+
+async function performOperation(operation, headCache) {
+  const name = operation?.name;
+  const input = operation?.input;
+  if (!name || !input || typeof input !== 'object' || Array.isArray(input)) {
+    throw new Error('Invalid image operation.');
+  }
+  if (name === 'presignPut') {
+    if (
+      !imageKey.test(input.key || '') ||
+      !allowedContentTypes.includes(input.contentType) ||
+      !Number.isInteger(input.sizeBytes) ||
+      input.sizeBytes < 1 ||
+      input.sizeBytes > maxImageBytes()
+    ) {
+      throw requestError(400, 'VALIDATION_FAILED', 'Invalid image upload metadata.');
+    }
+  } else if (['headObject', 'presignGet', 'deleteObject'].includes(name)) {
+    assertImageKey(input.key);
+  } else {
+    throw new Error(`Unknown image operation: ${name}`);
+  }
+
+  try {
+    if (name === 'presignPut') {
+      const expiresIn = Number(input.expiresIn) > 0 ? Number(input.expiresIn) : 300;
+      const url = await getSignedUrl(s3, new PutObjectCommand({
+        Bucket: requireBucket(),
+        Key: input.key,
+        ContentType: input.contentType,
+        ContentLength: input.sizeBytes,
+      }), { expiresIn });
+      return { value: url };
+    }
+    if (name === 'headObject') {
+      const result = await fetchHead(input.key);
+      headCache?.set(input.key, result);
+      return result.ok ? { value: result.head } : { error: result.error };
+    }
+    if (name === 'presignGet') {
+      const expiresIn = Number(input.expiresIn) > 0 ? Number(input.expiresIn) : 3600;
+      const url = await getSignedUrl(s3, new GetObjectCommand({
+        Bucket: requireBucket(),
+        Key: input.key,
+      }), { expiresIn });
+      return { value: url };
+    }
+    await s3.send(new DeleteObjectCommand({ Bucket: requireBucket(), Key: input.key }));
+    return { value: null };
+  } catch (err) {
+    return { error: serializeS3Error(err) };
+  }
+}
+
+async function processImage(work, headCache) {
   const prepared = await invokeDatabase({ operation: 'image.prepare', ...work });
   if (!prepared.found || prepared.skipped) return prepared;
-  const result = await analyzeSource(prepared.key);
+  const result = await analyzeSource(prepared.key, headCache);
   return invokeDatabase({ operation: 'image.apply', ...prepared, result });
 }
 
+function headerValue(headers, name) {
+  const key = Object.keys(headers || {}).find((entry) => entry.toLowerCase() === name);
+  return key ? headers[key] : undefined;
+}
+
 function httpError(event, statusCode, code, message, headers = {}) {
-  const requestId = headers['x-request-id'] || event.headers?.['x-request-id'] || event.requestContext.requestId;
-  const responseHeaders = { ...headers };
-  delete responseHeaders['content-length'];
+  const requestId = headerValue(headers, 'x-request-id') ||
+    headerValue(event.headers, 'x-request-id') || event.requestContext?.requestId;
+  const responseHeaders = {};
+  for (const [key, value] of Object.entries(headers || {})) {
+    if (!['content-length', 'content-type', 'x-request-id'].includes(key.toLowerCase())) {
+      responseHeaders[key] = value;
+    }
+  }
   return {
     statusCode,
     headers: { ...responseHeaders, 'content-type': 'application/json', 'x-request-id': requestId },
@@ -60,37 +244,70 @@ function httpError(event, statusCode, code, message, headers = {}) {
 }
 
 async function handleHttp(event, context) {
-  if (!imageRoute.test(event.requestContext.routeKey)) {
+  const routeKey = event.routeKey || event.requestContext?.routeKey;
+  if (!imageRoutes.some((route) => route.test(routeKey || ''))) {
     return httpError(event, 404, 'NOT_FOUND', 'Route not found.');
   }
   const http = { ...event };
-  http.headers = { ...event.headers, 'x-request-id': event.headers?.['x-request-id'] || event.requestContext.requestId };
+  http.headers = {
+    ...event.headers,
+    'x-request-id': headerValue(event.headers, 'x-request-id') || event.requestContext?.requestId,
+  };
+  const state = { operations: [], sticky: undefined, analysis: undefined };
+  const headCache = new Map();
   let packet;
   try {
-    packet = await invokeDatabase({ operation: 'image.http', http });
-    if (packet.work) {
-      const analysis = { ...packet.work, result: await analyzeSource(packet.work.key) };
-      packet = await invokeDatabase({ operation: 'image.http', http, analysis });
-      if (packet.work) throw new Error('Image generation changed during analysis.');
+    for (let step = 0; step < 8; step += 1) {
+      const payload = { operation: 'image.http', http };
+      if (state.operations.length > 0) payload.operations = state.operations;
+      if (state.sticky !== undefined) payload.sticky = state.sticky;
+      if (state.analysis !== undefined) payload.analysis = state.analysis;
+      packet = await invokeDatabase(payload);
+      if (packet.sticky !== undefined) state.sticky = packet.sticky;
+
+      if (packet.operation) {
+        const signature = operationSignature(packet.operation);
+        if (state.operations.some((operation) => operationSignature(operation) === signature)) {
+          throw new Error('Image operation handoff did not advance.');
+        }
+        const result = await performOperation(packet.operation, headCache);
+        state.operations.push({ name: packet.operation.name, input: packet.operation.input, ...result });
+        continue;
+      }
+      if (packet.work) {
+        if (state.analysis) throw new Error('Image generation changed during analysis.');
+        state.analysis = { ...packet.work, result: await analyzeSource(packet.work.key, headCache) };
+        continue;
+      }
+      if (packet.job) {
+        try {
+          const queued = await lambda.send(new InvokeCommand({
+            FunctionName: context.invokedFunctionArn || process.env.AWS_LAMBDA_FUNCTION_NAME,
+            InvocationType: 'Event',
+            Payload: Buffer.from(JSON.stringify({ operation: 'image.process', ...packet.job })),
+          }));
+          if (queued.StatusCode !== 202) throw new Error('Image invocation was not accepted.');
+        } catch (err) {
+          console.error('Image reprocess delivery failed', err.name);
+          return httpError(
+            http,
+            503,
+            'IMAGE_PROCESSOR_UNAVAILABLE',
+            'Image processing could not be queued. Retry the request.',
+            packet.response?.headers,
+          );
+        }
+      }
+      return packet.response;
     }
+    throw new Error('Image request handoff exceeded the step limit.');
   } catch (err) {
     console.error('Image request failed', err.name);
+    if (err.httpStatus) {
+      return httpError(http, err.httpStatus, err.code || 'INTERNAL_ERROR', err.message, packet?.response?.headers);
+    }
     return httpError(http, 500, 'INTERNAL_ERROR', 'Internal server error.', packet?.response?.headers);
   }
-  if (packet.job) {
-    try {
-      const queued = await lambda.send(new InvokeCommand({
-        FunctionName: context.invokedFunctionArn,
-        InvocationType: 'Event',
-        Payload: Buffer.from(JSON.stringify({ operation: 'image.process', ...packet.job })),
-      }));
-      if (queued.StatusCode !== 202) throw new Error('Image invocation was not accepted.');
-    } catch (err) {
-      console.error('Image reprocess delivery failed', err.name);
-      return httpError(http, 503, 'IMAGE_PROCESSOR_UNAVAILABLE', 'Image processing could not be queued. Retry the request.', packet.response.headers);
-    }
-  }
-  return packet.response;
 }
 
 async function handler(event, context) {
