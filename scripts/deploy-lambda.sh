@@ -23,13 +23,37 @@ mkdir -p "$BUILD_DIR" "$(dirname "$ZIP_PATH")"
 
 if [[ -n "$LAMBDA_INCLUDE" ]]; then
   read -ra include_paths <<< "$LAMBDA_INCLUDE"
-  (
-    cd "$BACKEND_DIR"
-    rsync -aR "${include_paths[@]}" "${BUILD_DIR}/"
-  )
-  cp "${BACKEND_DIR}/package.json" "${BUILD_DIR}/"
-  if [[ -f "${BACKEND_DIR}/package-lock.json" ]]; then
-    cp "${BACKEND_DIR}/package-lock.json" "${BUILD_DIR}/"
+  for include_path in "${include_paths[@]}"; do
+    if [[ "$include_path" == */ ]]; then
+      source_dir="${ROOT_DIR}/${include_path%/}"
+      if [[ ! -d "$source_dir" ]]; then
+        source_dir="${BACKEND_DIR}/${include_path%/}"
+      fi
+      if [[ ! -d "$source_dir" ]]; then
+        echo "Include directory not found: ${include_path}" >&2
+        exit 1
+      fi
+      rsync -a "${source_dir}/" "${BUILD_DIR}/"
+    else
+      if [[ -e "${BACKEND_DIR}/${include_path}" ]]; then
+        source_base="$BACKEND_DIR"
+      elif [[ -e "${ROOT_DIR}/${include_path}" ]]; then
+        source_base="$ROOT_DIR"
+      else
+        echo "Include path not found: ${include_path}" >&2
+        exit 1
+      fi
+      (
+        cd "$source_base"
+        rsync -aR "$include_path" "${BUILD_DIR}/"
+      )
+    fi
+  done
+  if [[ ! -f "${BUILD_DIR}/package.json" ]]; then
+    cp "${BACKEND_DIR}/package.json" "${BUILD_DIR}/"
+    if [[ -f "${BACKEND_DIR}/package-lock.json" ]]; then
+      cp "${BACKEND_DIR}/package-lock.json" "${BUILD_DIR}/"
+    fi
   fi
 else
   rsync -a \
