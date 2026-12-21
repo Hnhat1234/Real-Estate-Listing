@@ -50,8 +50,8 @@ backend/
 │   │   ├── jwt.js            # HS256 access token sign/verify with jose
 │   │   ├── password.js       # scrypt hash/verify + dummy verification
 │   │   ├── pagination.js     # Listing cursors and shared Admin pagination
-│   │   ├── rekognition.js    # DetectLabels / DetectModerationLabels wrappers and moderation decision
-│   │   ├── s3.js             # Presigned PUT/GET URLs, HeadObject/GetObject, DeleteObject, media URL helper
+│   │   ├── rekognition.js    # Local-development Rekognition helper; AWS analysis runs in public_lambda
+│   │   ├── s3.js             # Local-development S3 helpers and media URL resolution; AWS image S3 object operations run in public_lambda
 │   │   ├── tokens.js         # randomToken, sha256Hex, uuidv7
 │   │   └── validation.js     # Shared object, UUID, text, and query validation
 │   ├── middleware/
@@ -96,7 +96,7 @@ Notes:
 
 - Admin account, listing, and image administration and location suggestions are implemented. Curated location data still needs to be imported.
 - Auth routes contain handlers directly. Listing services separate listing management, search, and images; shared lookups and serializers avoid duplicate SQL projections and response mapping. Existing callers use `service.js` as the public entry point.
-- `lambda.js` is the private API Lambda entry, `public_lambda/handler.js` handles image processing on AWS, and `migrate.js` is the migration Lambda entry.
+- `lambda.js` is the private API Lambda entry (auth, listing/search/admin APIs, and database work). `public_lambda/handler.js` handles the image upload/object and processing routes plus S3 events, and is the only function that interacts with S3 and Rekognition. `migrate.js` is the migration Lambda entry.
 - The database connection is a module-scoped `pg.Pool` (max 1) connecting directly to the private RDS PostgreSQL/PostGIS endpoint using env credentials; no RDS Proxy is used.
 
 ## Guest — Public APIs
@@ -488,8 +488,8 @@ The current lifecycle is `draft` → `published` → `archived`. Admin recovery 
 - **Flow:**
   1. Owner selects an image in `/dashboard/listings/{id}/edit`; client checks type (`jpeg`/`png`) and size (up to 5 MiB) before upload.
   2. Client calls `POST /listings/{id}/images` with `{ contentType, sizeBytes }` and the bearer token.
-  3. Server verifies ownership, checks the 30-image listing limit, inserts a `pending` `listing_images` row, and generates a presigned `PUT` URL for key `listings/{listingId}/{imageId}.{ext}`.
-  4. Server returns `201` with `{ imageId, uploadUrl, method, headers, expiresAt }`.
+  3. The public image Lambda invokes the backend to verify ownership, check the 30-image listing limit, and insert a `pending` `listing_images` row; using its S3 access, it generates a presigned `PUT` URL for key `listings/{listingId}/{imageId}.{ext}`.
+  4. The public image Lambda returns `201` with `{ imageId, uploadUrl, method, headers, expiresAt }`.
   5. Client uploads the file directly to S3 using the presigned URL (no bearer header) and begins polling image status.
 - **Exception Flow:**
   - Invalid content type, size, or body fields → `400 VALIDATION_FAILED`.
@@ -506,9 +506,9 @@ The current lifecycle is `draft` → `published` → `archived`. Admin recovery 
 - **Role:** Agent, Admin (listing owner)
 - **Depend on:** FE_18, FE_19 (image records and processing state)
 - **Flow:**
-  1. **Complete upload (fallback):** after 60 seconds without an S3 event, client calls `POST /listings/{id}/images/{imageId}/complete`; server checks S3 `HeadObject` and processes the image synchronously, returning `200`.
-  2. **Reorder:** owner drags images; client calls `PATCH /listings/{id}/images/order` with `{ imageIds }`; server checks the IDs belong to the listing and rewrites positions in one transaction, returning `200`.
-  3. **Delete:** owner removes an image; client calls `DELETE /listings/{id}/images/{imageId}`; server verifies ownership, deletes the image record, and removes the S3 object, returning `204`.
+  1. **Complete upload (fallback):** after 60 seconds without an S3 event, client calls `POST /listings/{id}/images/{imageId}/complete`; the public image Lambda invokes the backend for ownership and state checks, checks S3 `HeadObject`, and runs Rekognition; the backend persists the result synchronously and returns `200`.
+  2. **Reorder:** owner drags images; client calls `PATCH /listings/{id}/images/order` with `{ imageIds }`; backend checks the IDs belong to the listing and rewrites positions in one transaction, returning `200`.
+  3. **Delete:** owner removes an image; client calls `DELETE /listings/{id}/images/{imageId}`; the public image Lambda handles the S3 object deletion and invokes the backend to verify ownership and delete the image record, returning `204`.
 - **Exception Flow:**
   - Invalid IDs, duplicates, or more than 30 IDs in reorder → `400 VALIDATION_FAILED`.
   - Non-owner → `403 NOT_OWNER`; missing listing/image → `404 LISTING_NOT_FOUND` or `404 IMAGE_NOT_FOUND`.
@@ -623,7 +623,7 @@ System entry points for event triggers and deployment
 | Entry point | Caller | Purpose | Status |
 | --- | --- | --- | --- |
 | `GET /health` | Health checker or operator | Check API responsiveness. RDS connectivity requires a separate check. | ☑ Implemented |
-| `public_lambda/handler.handler` | S3 `ObjectCreated` events with prefix `listings/` | Call Rekognition and invoke the private backend to update images and labels in RDS. | ☑ Implemented, AWS deployment and trigger verification pending |
+| `public_lambda/handler.handler` | Image upload/object/processing routes and S3 `ObjectCreated` events with prefix `listings/` | Interact with S3 and Rekognition; invoke the private backend for authentication, authorization, and database reads/writes. | ☑ Implemented, AWS deployment and trigger verification pending |
 | `migrate.handler` | Deployment workflow or operator | Apply migrations or report migration status. | ☑ Handler and workflow implemented, Learner Lab execution verification pending |
 
 ### FE_19 — Image labeling and moderation
@@ -652,7 +652,7 @@ System entry points for event triggers and deployment
 
 - Apply migration `0003_image_moderation.sql` before using image processing or the image Admin APIs. It adds generation tokens, review fields, reprocess request time, and an audit table. Existing image rows receive generation UUIDs automatically.
 - Upload validation accepts JPEG and PNG up to 5 MiB. `MAX_IMAGE_BYTES` can lower the limit. Dimensions remain nullable until image dimension extraction is implemented.
-- Route the existing completion and reprocess endpoints to the public image Lambda, following [the public image Lambda setup](../public_lambda/README.md). The private backend continues to authorize requests and persist image results.
+- Route image upload/object routes (`POST /listings/{id}/images`, `complete`, `DELETE` image, and Admin image detail/moderation/reprocess) to the public image Lambda, following [the public image Lambda setup](../public_lambda/README.md). `public_lambda` is the only function that interacts with S3 and Rekognition; the private backend handles authentication, ownership/Admin checks, and database reads/writes for these routes.
 - Reprocess sends `{ imageId, processingVersion }` with asynchronous invocation. A `202` response confirms delivery acceptance. A delivery failure returns `503 IMAGE_PROCESSOR_UNAVAILABLE` and leaves the pending generation available for retry through the same endpoint. Monitor failed events and retry if automatic delivery is exhausted.
 - Retain source files in a private media bucket to support review. Restrict direct bucket/CDN access to pending/rejected files. Previously issued signed URLs remain usable until expiry, so short URL lifetimes and storage access configuration matter when removing access.
 - Approve/reprocess checks source existence and supported metadata. Legacy rejected images already deleted from S3 need a new upload. Reject records a decision without deleting the source. Owners can still explicitly delete their images.
@@ -715,7 +715,7 @@ Registration, password recovery, password reset, and email verification APIs hav
 | `MODERATION_BLOCK_THRESHOLD` | `80` |
 | `SES_FROM_EMAIL` | Presence suppresses dev token logging |
 
-The database pool uses its configured `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, and `DB_PASSWORD`. `DB_SSL` controls TLS and enables it automatically for `*.rds.amazonaws.com` hosts. The browser uploads to the private media bucket with a presigned PUT URL. S3 invokes `public_lambda`, which calls Rekognition and sends the result to the private backend.
+The database pool uses its configured `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, and `DB_PASSWORD`. `DB_SSL` controls TLS and enables it automatically for `*.rds.amazonaws.com` hosts. The browser uploads to the private media bucket with a presigned PUT URL generated by `public_lambda`. `public_lambda` is the only function that interacts with S3 and Rekognition, invokes the backend for authentication, authorization, and database work, and handles S3 `ObjectCreated` events under `listings/`.
 
 ### Database migrations
 
