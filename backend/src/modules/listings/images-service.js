@@ -2,6 +2,7 @@ const { getConfig } = require('../../lib/config');
 const { getPool, withTransaction } = require('../../lib/db');
 const { forbiddenError, notFoundError, validationError } = require('../../lib/errors');
 const { processImage, isMissingObject } = require('../../lib/image-processing');
+const { stickyValue } = require('../../lib/image-request');
 const s3 = require('../../lib/s3');
 const { uuidv7 } = require('../../lib/tokens');
 const { getListingRowForOwner } = require('./repository');
@@ -58,7 +59,7 @@ async function createImageUpload(user, listingId, data) {
       [listingId],
     );
 
-    const imageId = uuidv7();
+    const imageId = stickyValue('imageId', uuidv7);
     const s3Key = `listings/${listingId}/${imageId}.${data.extension}`;
     const uploadUrl = await s3.presignPutUrl({
       key: s3Key,

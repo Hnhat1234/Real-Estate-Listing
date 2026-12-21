@@ -147,18 +147,19 @@ if [[ -n "${IMAGE_LAMBDA_FUNCTION_NAME:-}" ]]; then
   fi
 
   for prefix in '' /v1; do
-    for path in '/listings/{id}/images/{imageId}/complete' '/admin/images/{imageId}/reprocess'; do
-      image_route="POST ${prefix}${path}"
+    while IFS='|' read -r method path; do
+      image_route="${method} ${prefix}${path}"
       # Scope Gateway permission to the image routes on this API. AWS resource
       # policies express path parameters as wildcards.
       permission_path="${prefix}${path//\{id\}/\*}"
       permission_path="${permission_path//\{imageId\}/\*}"
-      permission_id="apigateway-${api_id}-${prefix#/}-${path##*/}"
+      safe_route="$(printf '%s%s%s' "$method" "$prefix" "$path" | tr -c 'A-Za-z0-9' '-' | sed 's/-*$//')"
+      permission_id="apigateway-${api_id}-${safe_route}"
       if ! aws lambda get-policy --function-name "$IMAGE_LAMBDA_FUNCTION_NAME" --output json |
         jq -e --arg sid "$permission_id" '.Policy | fromjson | .Statement | any(.Sid == $sid)' >/dev/null; then
         aws lambda add-permission --function-name "$IMAGE_LAMBDA_FUNCTION_NAME" \
           --statement-id "$permission_id" --action lambda:InvokeFunction --principal apigateway.amazonaws.com \
-          --source-arn "arn:aws:execute-api:${AWS_REGION}:${account}:${api_id}/*/POST${permission_path}" >/dev/null
+          --source-arn "arn:aws:execute-api:${AWS_REGION}:${account}:${api_id}/*/${method}${permission_path}" >/dev/null
       fi
       image_route_id="$(aws apigatewayv2 get-routes --api-id "$api_id" \
         --query "Items[?RouteKey=='${image_route}'].RouteId | [0]" --output text)"
@@ -169,7 +170,14 @@ if [[ -n "${IMAGE_LAMBDA_FUNCTION_NAME:-}" ]]; then
         aws apigatewayv2 update-route --api-id "$api_id" \
           --route-id "$image_route_id" --target "integrations/${image_integration}" >/dev/null
       fi
-    done
+    done <<'ROUTES'
+POST|/listings/{id}/images
+POST|/listings/{id}/images/{imageId}/complete
+DELETE|/listings/{id}/images/{imageId}
+GET|/admin/images/{imageId}
+PATCH|/admin/images/{imageId}/moderation
+POST|/admin/images/{imageId}/reprocess
+ROUTES
   done
 fi
 

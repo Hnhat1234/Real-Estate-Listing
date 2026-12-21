@@ -1,6 +1,6 @@
 # AWS Architecture
 
-This document describes the planned AWS architecture and CDK stacks. See [deployment status](DEPLOYMENT.md#current-status) for the resources previously updated by GitHub Actions.
+This document describes the planned AWS architecture and CDK stacks.
 
 ## Accounts and regions
 
@@ -13,7 +13,7 @@ Deploy the course project to AWS Learner Lab. Use `us-east-1` by default or `us-
 - Two AZs, one public and one private subnet per AZ. RDS subnet group spans both private subnets.
 - RDS is not publicly accessible. Security group ingress only from the Lambda security group on 5432.
 - API Gateway sends normal requests to the backend Lambda inside the VPC and routes image upload/object and processing requests to `public_lambda` outside it. Image routes include creating presigned upload URLs, completing uploads, deleting images, Admin image detail/moderation/reprocess, and S3 `ObjectCreated` events under `listings/`.
-- `public_lambda` is the only function that interacts with S3 and Rekognition: it creates presigned upload URLs, checks/reads/deletes media objects, and calls Rekognition. It invokes the private backend through IAM to authenticate/authorize callers and to read or write database state. The backend performs database work only for these routes and needs no S3 Gateway Endpoint or NAT. See [public image Lambda setup](../public_lambda/README.md).
+- `public_lambda` is the only function that interacts with S3 and Rekognition: it creates presigned upload URLs, checks/reads/deletes media objects, and calls Rekognition. It invokes the private backend through IAM to authenticate/authorize callers and to read or write database state. The backend performs database work only for these routes and needs no S3 Gateway Endpoint or NAT.
 - CloudFront serves the web and image buckets and fronts API Gateway.
 
 ## Services
