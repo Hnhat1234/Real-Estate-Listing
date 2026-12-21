@@ -1,6 +1,6 @@
 # API Design
 
-REST API served by API Gateway (HTTP API) in front of a single Lambda handler. All routes are under `/v1`.
+REST API served by API Gateway (HTTP API) in front of Lambda functions. All routes are under `/v1`. The private backend Lambda handles authentication, listing/search/admin APIs, and database reads and writes. The public image Lambda is the only function that interacts with S3 and Rekognition: it handles image upload/object and processing routes and invokes the private backend for authorization and database persistence.
 
 Base URL: `https://{api-id}.execute-api.{region}.amazonaws.com/v1` (behind CloudFront at `https://api.{domain}/v1` in prod).
 
@@ -42,6 +42,19 @@ Access token claims:
 - `POST /auth/logout` revokes the presented refresh token. `POST /auth/reset-password` bumps `token_version` and revokes all sessions for the user.
 - Passwords are hashed with scrypt; a login failure does not reveal whether the email exists.
 - Five failed logins within 15 minutes lock the account for 15 minutes (`429 ACCOUNT_LOCKED`).
+
+## Compute routing
+
+API Gateway routes image upload/object and processing endpoints to the public image Lambda outside the VPC:
+
+- `POST /listings/{id}/images`
+- `POST /listings/{id}/images/{imageId}/complete`
+- `DELETE /listings/{id}/images/{imageId}`
+- `GET /admin/images/{imageId}`
+- `PATCH /admin/images/{imageId}/moderation`
+- `POST /admin/images/{imageId}/reprocess`
+
+All other routes use the private backend Lambda inside the VPC. The public image Lambda is the only function that interacts with S3 and Rekognition: it creates presigned upload URLs, checks/reads/deletes media objects, and calls Rekognition. It invokes the private backend through IAM to authenticate/authorize callers and to read or write the database. The backend performs only database work for these routes; it needs no S3 or Rekognition permissions and no S3 Gateway Endpoint or NAT.
 
 ## Endpoints
 
@@ -130,11 +143,11 @@ Manual moderation accepts `{ "decision": "approve", "reason": "Reviewed by admin
 
 Approval and reprocessing require a source object on S3 and supported JPEG/PNG metadata within the 5 MiB limit. Missing sources return `409 IMAGE_SOURCE_MISSING`; unsupported sources return `409 INVALID_IMAGE_SOURCE`. Manual rejection remains available for a missing source. Invalid IDs/payloads return `400`, inaccessible or missing image records return `404 IMAGE_NOT_FOUND`, invalid sessions return `401`, and non-Admin callers return `403`.
 
-After the backend commits, the public image Lambda queues `{ imageId, processingVersion }` through asynchronous self-invocation. A delivery/configuration failure returns `503 IMAGE_PROCESSOR_UNAVAILABLE`. The pending generation and audit remain durable, and retrying the same endpoint resends the same generation without another audit entry. `202` confirms delivery acceptance, with completion observed through image detail. Configure Lambda retries and a failed-event destination for processing failures. See [public image Lambda setup](../public_lambda/README.md).
+The public image Lambda invokes the private backend to authorize the Admin, validate the S3 source, and commit the reprocess request and audit row. It then queues `{ imageId, processingVersion }` through asynchronous self-invocation. A delivery/configuration failure returns `503 IMAGE_PROCESSOR_UNAVAILABLE`. The pending generation and audit remain durable, and retrying the same endpoint resends the same generation without another audit entry. `202` confirms delivery acceptance, with completion observed through image detail. Configure Lambda retries and a failed-event destination for processing failures. See [public image Lambda setup](../public_lambda/README.md).
 
-Image mutations and audit insertion commit together. Row locks and generation checks ensure that a delayed or duplicate worker cannot overwrite a manual decision. Sources rejected by the current worker or Admin are retained privately for review. Existing sources deleted by older code require another upload. Public listing details contain only ready images. Owner responses can show other statuses and reasons with null URLs. Review URLs are issued by the Admin detail endpoint. Previously issued signed URLs remain valid until expiration.
+Image mutations and audit insertion commit together. Row locks and generation checks ensure that a delayed or duplicate worker cannot overwrite a manual decision. Sources rejected by the current worker or Admin are retained privately for review. Existing sources deleted by older code require another upload. Public listing details contain only ready images. Owner responses can show other statuses and reasons with null URLs. Review URLs are issued by the Admin detail endpoint through the public image Lambda. Previously issued signed URLs remain valid until expiration.
 
-S3 and Rekognition calls run outside database transactions. Before saving labels and status, the worker locks the current image and checks that it is still pending with the same generation and no manual decision. Admin decisions and new reprocessing requests can complete during analysis; superseded results are discarded. Concurrent workers may repeat AWS analysis, but only the first valid result updates the database.
+S3 and Rekognition calls in the public image Lambda run outside database transactions. Before saving labels and status, the backend locks the current image and checks that it is still pending with the same generation and no manual decision. Admin decisions and new reprocessing requests can complete during analysis; superseded results are discarded. Concurrent workers may repeat AWS analysis, but only the first valid result updates the database.
 
 ## Error response
 
@@ -357,11 +370,13 @@ Partial update; only fields present are changed. `status` cannot be set directly
 
 ## Image upload flow
 
-1. `POST /listings/{id}/images`
+1. `POST /listings/{id}/images` (routed to the public image Lambda)
 
 ```json
 { "contentType": "image/jpeg", "sizeBytes": 3482112 }
 ```
+
+The public image Lambda invokes the private backend to authenticate the caller, verify ownership and the 30-image limit, insert a `pending` `listing_images` row, and compute the S3 key. The public image Lambda then uses its S3 access to return a presigned upload URL:
 
 ```json
 {
@@ -374,8 +389,8 @@ Partial update; only fields present are changed. `status` cannot be set directly
 ```
 
 2. Browser `PUT`s the file to `uploadUrl` with the returned headers. No auth header (the signature is the auth).
-3. The S3 event triggers the public image Lambda. It calls Rekognition and sends the result to the private backend. The image moves from `pending` to `ready` or `rejected`.
-4. If the S3 event has not arrived within 60 seconds, the client calls `POST .../images/{imageId}/complete`, which checks S3 `HeadObject` and processes synchronously.
+3. The S3 `ObjectCreated` event triggers the public image Lambda. It asks the private backend for pending work, reads the object, calls Rekognition, and invokes the private backend to persist labels and status. The image moves from `pending` to `ready` or `rejected`.
+4. If the S3 event has not arrived within 60 seconds, the client calls `POST .../images/{imageId}/complete`, also routed to the public image Lambda. It invokes the private backend for ownership and state checks, checks S3 `HeadObject`, runs Rekognition, and has the backend persist the result synchronously.
 
 Limits: 30 images per listing, 5 MiB per image, `image/jpeg|png`. Exceeding limits returns `403 IMAGE_LIMIT_REACHED` or `400 VALIDATION_FAILED`.
 
@@ -409,7 +424,7 @@ The implementation reads the existing `locations` table. A curated dataset and i
 
 ## API Gateway integration
 
-Every route uses a Lambda proxy integration (`AWS_PROXY`, payload format `2.0`). API Gateway performs no request validation, mapping templates, or response models; the handler validates input and serializes output. The integration blocks are therefore shared, and only the method request and success status differ per route.
+Every route uses a Lambda proxy integration (`AWS_PROXY`, payload format `2.0`). API Gateway performs no request validation, mapping templates, or response models; the handler validates input and serializes output. The integration blocks are therefore shared, and only the method request, route target, and success status differ per route.
 
 ### Method request
 
@@ -440,7 +455,7 @@ Every route uses a Lambda proxy integration (`AWS_PROXY`, payload format `2.0`).
 | `GET` | `/me` | bearer | — | — | — |
 | `GET` | `/me/listings` | agent | — | `cursor`, `limit` | — |
 
-Protected routes add a `REQUEST` Lambda authorizer with `identitySource: ["$request.header.Authorization"]`. It receives the same path, query, and headers as the integration request, and returns `{ "isAuthorized": true, "context": { "userId", "role", "sid", "ver" } }` or `{ "isAuthorized": false }`. A denial returns `401` and the handler is not invoked.
+Protected routes add a `REQUEST` Lambda authorizer with `identitySource: ["$request.header.Authorization"]`. It receives the same path, query, and headers as the integration request, and returns `{ "isAuthorized": true, "context": { "userId", "role", "sid", "ver" } }` or `{ "isAuthorized": false }`. A denial returns `401` and the handler is not invoked. The routes listed under [Compute routing](#compute-routing) use the public image Lambda integration; all other routes use the private backend Lambda. For its protected routes, the public image Lambda invokes the private backend to check the active account, ownership, or Admin access and to read or write the database.
 
 ### Integration request
 
