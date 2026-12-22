@@ -31,6 +31,13 @@ const EMPTY_FILTERS: Filters = {
   maxArea: "",
 };
 
+interface ListingsResult {
+  key: string;
+  data: ListingSummary[];
+  nextCursor: string | null;
+  error: string | null;
+}
+
 export default function Home() {
   const [searchInput, setSearchInput] = useState("");
   const [search, setSearch] = useState("");
@@ -41,12 +48,20 @@ export default function Home() {
 
   const [page, setPage] = useState(1);
   const [pageCursors, setPageCursors] = useState<(string | null)[]>([null]);
-  const [nextCursor, setNextCursor] = useState<string | null>(null);
-  const [listings, setListings] = useState<ListingSummary[] | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [result, setResult] = useState<ListingsResult | null>(null);
 
   const cursor = pageCursors[page - 1] ?? null;
+  const params = new URLSearchParams();
+  params.set("limit", String(PAGE_SIZE));
+  if (cursor) params.set("cursor", cursor);
+  if (search) params.set("q", search);
+  if (filters.propertyType) params.set("propertyType", filters.propertyType);
+  if (filters.currency) params.set("currency", filters.currency);
+  if (filters.minPrice.trim()) params.set("minPrice", filters.minPrice.trim());
+  if (filters.maxPrice.trim()) params.set("maxPrice", filters.maxPrice.trim());
+  if (filters.minArea.trim()) params.set("minArea", filters.minArea.trim());
+  if (filters.maxArea.trim()) params.set("maxArea", filters.maxArea.trim());
+  const requestKey = params.toString();
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -59,40 +74,36 @@ export default function Home() {
 
   useEffect(() => {
     let cancelled = false;
-    setLoading(true);
-    setError(null);
-    setNextCursor(null);
-
-    const params = new URLSearchParams();
-    params.set("limit", String(PAGE_SIZE));
-    if (cursor) params.set("cursor", cursor);
-    if (search) params.set("q", search);
-    if (filters.propertyType) params.set("propertyType", filters.propertyType);
-    if (filters.currency) params.set("currency", filters.currency);
-    if (filters.minPrice.trim()) params.set("minPrice", filters.minPrice.trim());
-    if (filters.maxPrice.trim()) params.set("maxPrice", filters.maxPrice.trim());
-    if (filters.minArea.trim()) params.set("minArea", filters.minArea.trim());
-    if (filters.maxArea.trim()) params.set("maxArea", filters.maxArea.trim());
-
-    apiRequest<Page<ListingSummary>>(`/listings?${params.toString()}`, { auth: false })
-      .then((result) => {
+    apiRequest<Page<ListingSummary>>(`/listings?${requestKey}`, { auth: false })
+      .then((response) => {
         if (cancelled) return;
-        setListings(result.data);
-        setNextCursor(result.nextCursor);
-        setLoading(false);
+        setResult({
+          key: requestKey,
+          data: response.data,
+          nextCursor: response.nextCursor,
+          error: null,
+        });
       })
       .catch((err) => {
         if (cancelled) return;
-        setListings(null);
-        setNextCursor(null);
-        setLoading(false);
-        setError(err instanceof ApiError ? err.message : "Unable to load listings.");
+        setResult({
+          key: requestKey,
+          data: [],
+          nextCursor: null,
+          error: err instanceof ApiError ? err.message : "Unable to load listings.",
+        });
       });
 
     return () => {
       cancelled = true;
     };
-  }, [search, filters, page, cursor]);
+  }, [requestKey]);
+
+  const currentResult = result?.key === requestKey ? result : null;
+  const loading = currentResult === null;
+  const listings = currentResult?.data ?? null;
+  const nextCursor = currentResult?.nextCursor ?? null;
+  const error = currentResult?.error ?? null;
 
   function updateDraft<K extends keyof Filters>(field: K, value: string) {
     setDraftFilters((current) => ({ ...current, [field]: value }));

@@ -14,7 +14,6 @@ function UsersContent() {
   const [busyId, setBusyId] = useState<string | null>(null);
 
   const load = useCallback(() => {
-    setError(null);
     apiRequest<Page<AdminAccount>>("/admin/users")
       .then((result) => setUsers(result.data))
       .catch((err) => setError(err instanceof ApiError ? err.message : "Unable to load users."));

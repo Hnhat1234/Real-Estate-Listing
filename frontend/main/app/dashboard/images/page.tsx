@@ -14,7 +14,6 @@ function AdminImagesContent() {
   const [busyId, setBusyId] = useState<string | null>(null);
 
   const load = useCallback(() => {
-    setError(null);
     apiRequest<Page<AdminImage>>("/admin/images")
       .then((result) => setImages(result.data))
       .catch((err) => setError(err instanceof ApiError ? err.message : "Unable to load images."));

@@ -14,7 +14,6 @@ function AdminListingsContent() {
   const [busyId, setBusyId] = useState<string | null>(null);
 
   const load = useCallback(() => {
-    setError(null);
     apiRequest<Page<AdminListing>>("/admin/listings")
       .then((result) => setListings(result.data))
       .catch((err) => setError(err instanceof ApiError ? err.message : "Unable to load listings."));
