@@ -3,35 +3,79 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { AdminNav } from "@/components/AdminNav";
+import { ListingCard } from "@/components/ListingCard";
 import { RequireAuth, RequireRole } from "@/components/RequireAuth";
 import { ApiError, apiRequest } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
 import type { ListingSummary, Page, UserRole } from "@/lib/types";
 
 const DASHBOARD_ROLES: UserRole[] = ["agent", "admin"];
+const actionButtonClass =
+  "rounded-md border border-zinc-300 px-3 py-1 text-xs hover:bg-zinc-100 disabled:opacity-60 dark:border-zinc-700 dark:hover:bg-zinc-900";
 
 function AgentDashboard() {
   const [listings, setListings] = useState<ListingSummary[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [reloadVersion, setReloadVersion] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
-    apiRequest<Page<ListingSummary>>("/me/listings")
+    apiRequest<Page<ListingSummary>>("/me/listings?limit=100")
       .then((result) => {
-        if (!cancelled) setListings(result.data);
+        if (cancelled) return;
+        setListings(result.data);
+        setError(null);
       })
       .catch((err) => {
-        if (!cancelled) {
-          setError(err instanceof ApiError ? err.message : "Unable to load your listings.");
-        }
+        if (cancelled) return;
+        setError(err instanceof ApiError ? err.message : "Unable to load your listings.");
       });
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [reloadVersion]);
+
+  async function runAction(listing: ListingSummary, action: "publish" | "archive" | "delete") {
+    if (action === "delete" && !window.confirm(`Delete "${listing.title}"?`)) {
+      return;
+    }
+    setBusyId(listing.id);
+    setActionError(null);
+    try {
+      if (action === "delete") {
+        await apiRequest(`/listings/${listing.id}`, { method: "DELETE" });
+        setListings((current) =>
+          current ? current.filter((item) => item.id !== listing.id) : current,
+        );
+      } else {
+        await apiRequest(`/listings/${listing.id}/${action}`, { method: "POST" });
+      }
+      setReloadVersion((current) => current + 1);
+    } catch (err) {
+      if (err instanceof ApiError) {
+        const details = err.details as { missing?: string[] } | null;
+        if (
+          action === "publish" &&
+          details &&
+          Array.isArray(details.missing) &&
+          details.missing.length > 0
+        ) {
+          setActionError(`${err.message} Missing: ${details.missing.join(", ")}.`);
+        } else {
+          setActionError(err.message);
+        }
+      } else {
+        setActionError("Something went wrong. Please try again.");
+      }
+    } finally {
+      setBusyId(null);
+    }
+  }
 
   return (
-    <div className="mx-auto flex max-w-3xl flex-col gap-6 px-6 py-12">
+    <div className="mx-auto flex max-w-5xl flex-col gap-6 px-6 py-12">
       <div className="flex items-center justify-between gap-4">
         <h1 className="text-2xl font-semibold">Dashboard</h1>
         <Link
@@ -41,30 +85,75 @@ function AgentDashboard() {
           New listing
         </Link>
       </div>
+
       {error && (
         <p role="alert" className="text-sm text-red-600 dark:text-red-400">
           {error}
         </p>
       )}
-      {listings === null && !error ? (
+      {actionError && (
+        <p role="alert" className="text-sm text-red-600 dark:text-red-400">
+          {actionError}
+        </p>
+      )}
+
+      {error ? null : listings === null ? (
         <p className="text-sm text-zinc-500 dark:text-zinc-400">Loading...</p>
-      ) : listings && listings.length === 0 ? (
+      ) : listings.length === 0 ? (
         <p className="text-sm text-zinc-500 dark:text-zinc-400">No listings yet.</p>
       ) : (
-        <ul className="flex flex-col gap-2">
-          {listings?.map((listing) => (
-            <li
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          {listings.map((listing) => (
+            <ListingCard
               key={listing.id}
-              className="rounded-lg border border-zinc-200 p-4 dark:border-zinc-800"
-            >
-              <p className="font-medium">{listing.title}</p>
-              <p className="mt-1 text-sm text-zinc-500 dark:text-zinc-400">
-                {listing.status} · {listing.priceAmount} {listing.currency} ·{" "}
-                {listing.address.city}
-              </p>
-            </li>
+              listing={listing}
+              actions={
+                <>
+                  <Link
+                    href={`/listings/view?id=${listing.id}`}
+                    className={actionButtonClass}
+                  >
+                    View
+                  </Link>
+                  <Link
+                    href={`/dashboard/listings/edit?id=${listing.id}`}
+                    className={actionButtonClass}
+                  >
+                    Edit
+                  </Link>
+                  {listing.status === "draft" && (
+                    <button
+                      type="button"
+                      disabled={busyId === listing.id}
+                      onClick={() => runAction(listing, "publish")}
+                      className={actionButtonClass}
+                    >
+                      Publish
+                    </button>
+                  )}
+                  {listing.status === "published" && (
+                    <button
+                      type="button"
+                      disabled={busyId === listing.id}
+                      onClick={() => runAction(listing, "archive")}
+                      className={actionButtonClass}
+                    >
+                      Archive
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    disabled={busyId === listing.id}
+                    onClick={() => runAction(listing, "delete")}
+                    className={actionButtonClass}
+                  >
+                    Delete
+                  </button>
+                </>
+              }
+            />
           ))}
-        </ul>
+        </div>
       )}
     </div>
   );

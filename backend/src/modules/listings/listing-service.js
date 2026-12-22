@@ -197,7 +197,15 @@ async function getListingDetail(user, listingId) {
     throw notFoundError('LISTING_NOT_FOUND', 'Listing not found.');
   }
   const images = await loadListingImages(db, row.id, isOwner || isAdmin);
-  return serializeDetail(row, images);
+  const ownerResult = await db.query(
+    'SELECT id, email, display_name FROM users WHERE id = $1',
+    [row.owner_id],
+  );
+  const owner = ownerResult.rows[0];
+  const agent = owner
+    ? { id: owner.id, displayName: owner.display_name ?? null, email: owner.email }
+    : null;
+  return { ...serializeDetail(row, images), agent };
 }
 
 module.exports = {
