@@ -82,7 +82,7 @@ if [[ -n "$LAMBDA_ENV_VARS" ]]; then
   if aws lambda get-function --function-name "$LAMBDA_FUNCTION_NAME" >/dev/null 2>&1; then
     existing_env="$(aws lambda get-function-configuration \
       --function-name "$LAMBDA_FUNCTION_NAME" \
-      --query 'Environment.Variables // {}' \
+      --query 'Environment.Variables' \
       --output json)"
     if [[ -z "$existing_env" || "$existing_env" == "null" ]]; then
       existing_env='{}'
