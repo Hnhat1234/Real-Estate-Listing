@@ -1,6 +1,6 @@
 # API Design
 
-REST API served by API Gateway (HTTP API) in front of a single Lambda handler. All routes are under `/v1`.
+REST API served by API Gateway (HTTP API) in front of Lambda functions. All routes are under `/v1`. The private backend Lambda handles authentication, listing/search/admin APIs, and database reads and writes. The public image Lambda is the only function that interacts with S3 and Rekognition: it handles image upload/object and processing routes and invokes the private backend for authorization and database persistence.
 
 Base URL: `https://{api-id}.execute-api.{region}.amazonaws.com/v1` (behind CloudFront at `https://api.{domain}/v1` in prod).
 
@@ -10,9 +10,9 @@ Base URL: `https://{api-id}.execute-api.{region}.amazonaws.com/v1` (behind Cloud
 - Field names are `camelCase`.
 - Timestamps are ISO-8601 UTC strings (`2026-12-10T09:30:00Z`).
 - IDs are UUIDv7 strings.
-- Money: `priceAmount` is a JSON number with up to 2 decimals, `currency` is an ISO-4217 code. Sorting and filtering are on `priceAmount`.
+- Money: `priceAmount` is a positive JSON number with up to 2 decimals and a maximum of `999999999999.99`, matching PostgreSQL `numeric(14,2)`. Invalid prices return `400 VALIDATION_FAILED` on create and update. `currency` is an ISO-4217 code. Sorting and filtering are on `priceAmount`.
 - Unknown request fields are rejected (strict validation).
-- List endpoints use opaque cursor pagination, never offset.
+- List endpoints use opaque cursor pagination, never offset. Timestamp cursors retain PostgreSQL microseconds so records within the same millisecond are not skipped. Clients must pass cursors back unchanged.
 - Protected routes require `Authorization: Bearer <access-token>`. A Lambda authorizer validates the token signature, `iss`, `aud`, and `exp`; handlers additionally check that the account is active and the token version matches.
 
 ## Authentication model
@@ -43,6 +43,19 @@ Access token claims:
 - Passwords are hashed with scrypt; a login failure does not reveal whether the email exists.
 - Five failed logins within 15 minutes lock the account for 15 minutes (`429 ACCOUNT_LOCKED`).
 
+## Compute routing
+
+API Gateway routes image upload/object and processing endpoints to the public image Lambda outside the VPC:
+
+- `POST /listings/{id}/images`
+- `POST /listings/{id}/images/{imageId}/complete`
+- `DELETE /listings/{id}/images/{imageId}`
+- `GET /admin/images/{imageId}`
+- `PATCH /admin/images/{imageId}/moderation`
+- `POST /admin/images/{imageId}/reprocess`
+
+All other routes use the private backend Lambda inside the VPC. The public image Lambda is the only function that interacts with S3 and Rekognition: it creates presigned upload URLs, checks/reads/deletes media objects, and calls Rekognition. It invokes the private backend through IAM to authenticate/authorize callers and to read or write the database. The backend performs only database work for these routes; it needs no S3 or Rekognition permissions and no S3 Gateway Endpoint or NAT.
+
 ## Endpoints
 
 | Method | Path | Auth | Purpose |
@@ -70,6 +83,72 @@ Access token claims:
 | `GET` | `/me` | bearer | Current user profile |
 | `GET` | `/me/listings` | agent | Listings owned by the caller |
 
+## Admin account management
+
+The following endpoints are implemented under `/admin/users` and `/v1/admin/users`. They use the existing Express authentication middleware and require an active `admin` account. The role is read from the database. Apply `database/migrations/0001_account_admin_audit.sql` before using mutations.
+
+| Method | Path | Purpose | Success |
+| --- | --- | --- | --- |
+| `GET` | `/admin/users` | Search and paginate accounts | `200` |
+| `GET` | `/admin/users/{id}` | Read one account | `200` |
+| `PATCH` | `/admin/users/{id}/role` | Change role with an administrative reason | `200` |
+| `PATCH` | `/admin/users/{id}/status` | Disable or reactivate an account with a reason | `200` |
+
+Account responses contain `id`, `email`, `displayName`, `role`, `status`, `emailVerified`, `createdAt`, and `updatedAt`. Password hashes, token versions, and session tokens are excluded.
+
+`GET /admin/users` accepts optional `q` (case-insensitive literal substring of email/display name, at most 200 characters), `role` (`user`, `agent`, `admin`), `status` (`active`, `disabled`), `limit` (1-100, default 20), and `cursor`. Parameters must occur once and unknown parameters are rejected. Results are ordered by UUID descending and returned as `{ data: [account], nextCursor }`. Preserve the filters when following `nextCursor`. An empty or final page has `nextCursor: null`.
+
+Role changes accept `{ "role": "agent", "reason": "Approved to post listings" }`. Status changes accept `{ "status": "disabled", "reason": "Account under review" }` or status `active`. A trimmed reason of 1-1000 characters is required. Unknown fields and invalid values return `400 VALIDATION_FAILED`. Malformed user IDs return `400`; missing users return `404 USER_NOT_FOUND`.
+
+A changed value increments `token_version`, revokes every refresh token for the target, and writes an `account_admin_audit` row in one transaction. Existing sessions must sign in again, including after reactivation. Retrying a change to the current value returns the profile without further revocation or audit entries. Bootstrap the first Admin through database administration tooling.
+
+Mutations serialize with transaction advisory lock `4922` and recheck the acting Admin under lock. Demoting or disabling the last active Admin returns `409 LAST_ACTIVE_ADMIN`. Self-demotion and self-disabling are allowed when another active Admin exists. Every route returns `401` for an invalid session and `403` for an authenticated caller without Admin access. A disabled account returns `403 ACCOUNT_DISABLED`.
+
+Account role changes preserve the existing listing ownership rules. Creating a new listing and calling `/me/listings` require Agent/Admin access. Existing owner mutation routes currently check ownership, so a demoted owner can still modify their existing listings while their account is active.
+
+## Admin listing management
+
+These APIs require an active Admin and are available at `/admin/listings` and `/v1/admin/listings`. Apply migration `0002_listing_admin_audit.sql` before invoking state changes.
+
+| Method | Path | Purpose | Success |
+| --- | --- | --- | --- |
+| `GET` | `/admin/listings` | Search listings across all owners and live states | `200` |
+| `POST` | `/admin/listings/{id}/archive` | Take a published listing out of public view | `200` |
+| `POST` | `/admin/listings/{id}/unarchive` | Return an archived listing to draft | `200` |
+
+The list accepts optional `q` (literal case-insensitive substring of title, description, address line, or city, up to 200 characters), `ownerId` (UUID), `status` (`draft`, `published`, `archived`), `limit` (1–100, default 20), and `cursor`. Unknown, repeated, or invalid query parameters return `400 VALIDATION_FAILED`. Results exclude soft-deleted listings and are ordered by UUID descending. Responses are `{ data: [listing], nextCursor }`. Keep the same filters when following the cursor.
+
+Administrative listing summaries contain `id`, `ownerId`, `title`, `description`, `propertyType`, `status`, `priceAmount`, `currency`, `areaSqm`, `city`, `country`, `createdAt`, `updatedAt`, and `publishedAt`. For full details, the existing `GET /listings/{id}` allows an Admin to view a live listing in any state.
+
+Both mutations accept `{ "reason": "Listing requires review" }`, with a trimmed reason of 1–1000 characters and no extra fields. Archive requires `published` and transitions to `archived`. Unarchive requires `archived` and transitions to `draft`, allowing the owner to review the property and use the regular publish API. Both return the updated administrative listing summary. Ownership, images, and the original publication timestamp are preserved.
+
+Malformed IDs or input return `400`; missing or soft-deleted listings return `404 LISTING_NOT_FOUND`. An invalid transition, including repeating a completed transition, returns `409 INVALID_STATE_TRANSITION`. Invalid sessions return `401`; authenticated callers without Admin access return `403`.
+
+Mutations recheck and hold the acting Admin's account access under a database row lock, then lock the listing. The status update and `listing_admin_audit` insertion commit in one transaction. The audit contains actor, listing, previous/new status, reason, request ID, and timestamp. Concurrent identical archive requests produce one successful transition and one `409`, with one audit entry. Returning a listing to draft keeps it outside public search until its owner publishes it again.
+
+## Admin image moderation
+
+Apply migration `0003_image_moderation.sql`. These routes require an active Admin and are mounted at both `/admin/images` and `/v1/admin/images`.
+
+| Method | Path | Purpose | Success |
+| --- | --- | --- | --- |
+| `GET` | `/admin/images` | List images by optional status/listing with cursor pagination | `200` |
+| `GET` | `/admin/images/{imageId}` | View labels, moderation fields and a short-lived source URL | `200` |
+| `POST` | `/admin/images/{imageId}/reprocess` | Request another Rekognition analysis | `202` |
+| `PATCH` | `/admin/images/{imageId}/moderation` | Manually approve or reject an image | `200` |
+
+List query fields are `status` (`pending`, `ready`, `rejected`), `listingId` (UUID), `limit` (1-100, default 20), and `cursor`. Unknown/repeated fields are rejected. Soft-deleted listings are excluded. The response is `{ data: [image], nextCursor }`, ordered by UUID descending. List items contain image/listing IDs, status, type/size/dimensions, generation, and moderation timestamps, actor, and reason. Detail additionally loads labels and returns `sourceAvailable` plus `url` (private signed GET, 300 seconds, or null when missing).
+
+Manual moderation accepts `{ "decision": "approve", "reason": "Reviewed by administrator" }` with decision `approve` or `reject`. Reprocess accepts `{ "reason": "Analyze again" }`. Reasons are trimmed, required, and limited to 1000 characters. Both return `{ imageId, status, processingVersion }`. Approve sets `ready`, reject sets `rejected`, and reprocess sets `pending` and clears the previous manual decision and labels.
+
+Approval and reprocessing require a source object on S3 and supported JPEG/PNG metadata within the 5 MiB limit. Missing sources return `409 IMAGE_SOURCE_MISSING`; unsupported sources return `409 INVALID_IMAGE_SOURCE`. Manual rejection remains available for a missing source. Invalid IDs/payloads return `400`, inaccessible or missing image records return `404 IMAGE_NOT_FOUND`, invalid sessions return `401`, and non-Admin callers return `403`.
+
+The public image Lambda invokes the private backend to authorize the Admin, validate the S3 source, and commit the reprocess request and audit row. It then queues `{ imageId, processingVersion }` through asynchronous self-invocation. A delivery/configuration failure returns `503 IMAGE_PROCESSOR_UNAVAILABLE`. The pending generation and audit remain durable, and retrying the same endpoint resends the same generation without another audit entry. `202` confirms delivery acceptance, with completion observed through image detail. Configure Lambda retries and a failed-event destination for processing failures.
+
+Image mutations and audit insertion commit together. Row locks and generation checks ensure that a delayed or duplicate worker cannot overwrite a manual decision. Sources rejected by the current worker or Admin are retained privately for review. Existing sources deleted by older code require another upload. Public listing details contain only ready images. Owner responses can show other statuses and reasons with null URLs. Review URLs are issued by the Admin detail endpoint through the public image Lambda. Previously issued signed URLs remain valid until expiration.
+
+S3 and Rekognition calls in the public image Lambda run outside database transactions. Before saving labels and status, the backend locks the current image and checks that it is still pending with the same generation and no manual decision. Admin decisions and new reprocessing requests can complete during analysis; superseded results are discarded. Concurrent workers may repeat AWS analysis, but only the first valid result updates the database.
+
 ## Error response
 
 Every non-2xx response:
@@ -92,7 +171,7 @@ Every non-2xx response:
 | 403 | `FORBIDDEN`, `NOT_OWNER`, `IMAGE_LIMIT_REACHED`, `ACCOUNT_DISABLED` | Authenticated but not allowed |
 | 404 | `LISTING_NOT_FOUND`, `IMAGE_NOT_FOUND` | Resource does not exist or is not visible |
 | 409 | `INVALID_STATE_TRANSITION`, `ALREADY_PUBLISHED`, `EMAIL_ALREADY_REGISTERED` | Conflict with current state |
-| 413 | `PAYLOAD_TOO_LARGE` | Upload larger than the presigned policy allows |
+| 413 | `PAYLOAD_TOO_LARGE` | API JSON request body exceeds 1 MiB; S3 upload failures are separate |
 | 429 | `RATE_LIMITED`, `ACCOUNT_LOCKED` | Throttled or temporarily locked after failed logins |
 | 500 | `INTERNAL_ERROR` | Unhandled; `requestId` correlates with logs |
 
@@ -255,7 +334,7 @@ GET /v1/listings?lat=10.78&lng=106.70&radiusKm=5&minPrice=100000&maxPrice=400000
 
 ## `GET /listings/{id}`
 
-Returns the full listing including `images` (ordered by `position`), each with `id`, `url`, `status` (`pending`/`ready`/`rejected`), `width`, `height`, and `labels` (`[{ name, confidence }]`). Drafts are visible only to their owner and admins; otherwise 404.
+Returns the full listing including `images` (ordered by `position`), each with `id`, `url`, `status` (`pending`/`ready`/`rejected`), `width`, `height`, and `labels` (`[{ name, confidence }]`). Drafts are visible only to their owner and admins; otherwise 404. Public callers receive only ready images; owner/Admin details can include other image statuses with null URLs.
 
 ## `POST /listings`
 
@@ -291,11 +370,13 @@ Partial update; only fields present are changed. `status` cannot be set directly
 
 ## Image upload flow
 
-1. `POST /listings/{id}/images`
+1. `POST /listings/{id}/images` (routed to the public image Lambda)
 
 ```json
 { "contentType": "image/jpeg", "sizeBytes": 3482112 }
 ```
+
+The public image Lambda invokes the private backend to authenticate the caller, verify ownership and the 30-image limit, insert a `pending` `listing_images` row, and compute the S3 key. The public image Lambda then uses its S3 access to return a presigned upload URL:
 
 ```json
 {
@@ -308,14 +389,25 @@ Partial update; only fields present are changed. `status` cannot be set directly
 ```
 
 2. Browser `PUT`s the file to `uploadUrl` with the returned headers. No auth header (the signature is the auth).
-3. S3 event triggers the ingester; the image moves `pending` → `ready` or `rejected`.
-4. If the S3 event has not arrived within 60 seconds, the client calls `POST .../images/{imageId}/complete`, which checks S3 `HeadObject` and processes synchronously.
+3. The S3 `ObjectCreated` event triggers the public image Lambda. It asks the private backend for pending work, reads the object, calls Rekognition, and invokes the private backend to persist labels and status. The image moves from `pending` to `ready` or `rejected`.
+4. If the S3 event has not arrived within 60 seconds, the client calls `POST .../images/{imageId}/complete`, also routed to the public image Lambda. It invokes the private backend for ownership and state checks, checks S3 `HeadObject`, runs Rekognition, and has the backend persist the result synchronously.
 
-Limits: 30 images per listing, 15 MB per image, `image/jpeg|png|webp`. Exceeding limits returns `403 IMAGE_LIMIT_REACHED` or `400 VALIDATION_FAILED`.
+Limits: 30 images per listing, 5 MiB per image, `image/jpeg|png`. Exceeding limits returns `403 IMAGE_LIMIT_REACHED` or `400 VALIDATION_FAILED`.
 
 ## `GET /locations/suggest`
 
-`?q=dist&limit=10` → up to 10 matches from a `locations` lookup table (city/state/country), ranked by prefix match then population. Returns `{ "data": [{ "city", "state", "country", "lat", "lng" }] }`.
+Public endpoint, also available at `/v1/locations/suggest`. Example: `?q=dist&limit=10`.
+
+| Query | Rules |
+| --- | --- |
+| `q` | Required string, trimmed, 1-200 characters. |
+| `limit` | Optional integer from 1 to 20; defaults to 10. |
+
+Search matches literal text within city, state, or country code, ignoring case. Prefix matches come first, followed by population descending (nulls last). Ties are ordered by city, state, country, and row ID. Accents are not normalized; `%` and `_` are literal characters.
+
+Returns `200` with `{ data: [{ city, state, country, lat, lng }] }`. Coordinates are numeric WGS84 latitude and longitude; `state` can be null. No matches, including an empty lookup table, returns `{ "data": [] }`. Invalid, unknown, or repeated query parameters return `400 VALIDATION_FAILED` using the standard error envelope.
+
+The implementation reads the existing `locations` table. A curated dataset and import script are still pending; the endpoint does not call an external geocoding service.
 
 ## `GET /me`
 
@@ -332,7 +424,7 @@ Limits: 30 images per listing, 15 MB per image, `image/jpeg|png|webp`. Exceeding
 
 ## API Gateway integration
 
-Every route uses a Lambda proxy integration (`AWS_PROXY`, payload format `2.0`). API Gateway performs no request validation, mapping templates, or response models; the handler validates input and serializes output. The integration blocks are therefore shared, and only the method request and success status differ per route.
+Every route uses a Lambda proxy integration (`AWS_PROXY`, payload format `2.0`). API Gateway performs no request validation, mapping templates, or response models; the handler validates input and serializes output. The integration blocks are therefore shared, and only the method request, route target, and success status differ per route.
 
 ### Method request
 
@@ -363,7 +455,7 @@ Every route uses a Lambda proxy integration (`AWS_PROXY`, payload format `2.0`).
 | `GET` | `/me` | bearer | — | — | — |
 | `GET` | `/me/listings` | agent | — | `cursor`, `limit` | — |
 
-Protected routes add a `REQUEST` Lambda authorizer with `identitySource: ["$request.header.Authorization"]`. It receives the same path, query, and headers as the integration request, and returns `{ "isAuthorized": true, "context": { "userId", "role", "sid", "ver" } }` or `{ "isAuthorized": false }`. A denial returns `401` and the handler is not invoked.
+Protected routes add a `REQUEST` Lambda authorizer with `identitySource: ["$request.header.Authorization"]`. It receives the same path, query, and headers as the integration request, and returns `{ "isAuthorized": true, "context": { "userId", "role", "sid", "ver" } }` or `{ "isAuthorized": false }`. A denial returns `401` and the handler is not invoked. The routes listed under [Compute routing](#compute-routing) use the public image Lambda integration; all other routes use the private backend Lambda. For its protected routes, the public image Lambda invokes the private backend to check the active account, ownership, or Admin access and to read or write the database.
 
 ### Integration request
 
@@ -583,7 +675,7 @@ JSON Schema draft-04 (the format used by API Gateway REST API models), one self-
     "title": { "type": "string", "minLength": 1 },
     "description": { "type": "string" },
     "propertyType": { "type": "string", "enum": ["apartment", "house", "land", "office"] },
-    "priceAmount": { "type": "number", "minimum": 0, "exclusiveMinimum": true, "multipleOf": 0.01 },
+    "priceAmount": { "type": "number", "minimum": 0, "exclusiveMinimum": true, "maximum": 999999999999.99, "multipleOf": 0.01 },
     "currency": { "type": "string", "pattern": "^[A-Z]{3}$" },
     "bedrooms": { "type": "integer", "minimum": 0 },
     "bathrooms": { "type": "number", "minimum": 0 },
@@ -619,7 +711,7 @@ JSON Schema draft-04 (the format used by API Gateway REST API models), one self-
     "title": { "type": "string", "minLength": 1 },
     "description": { "type": "string" },
     "propertyType": { "type": "string", "enum": ["apartment", "house", "land", "office"] },
-    "priceAmount": { "type": "number", "minimum": 0, "exclusiveMinimum": true, "multipleOf": 0.01 },
+    "priceAmount": { "type": "number", "minimum": 0, "exclusiveMinimum": true, "maximum": 999999999999.99, "multipleOf": 0.01 },
     "currency": { "type": "string", "pattern": "^[A-Z]{3}$" },
     "bedrooms": { "type": "integer", "minimum": 0 },
     "bathrooms": { "type": "number", "minimum": 0 },
@@ -652,8 +744,8 @@ JSON Schema draft-04 (the format used by API Gateway REST API models), one self-
   "additionalProperties": false,
   "required": ["contentType", "sizeBytes"],
   "properties": {
-    "contentType": { "type": "string", "enum": ["image/jpeg", "image/png", "image/webp"] },
-    "sizeBytes": { "type": "integer", "minimum": 1, "maximum": 15728640 }
+    "contentType": { "type": "string", "enum": ["image/jpeg", "image/png"] },
+    "sizeBytes": { "type": "integer", "minimum": 1, "maximum": 5242880 }
   }
 }
 ```
@@ -687,7 +779,7 @@ Rules the handler enforces that JSON Schema cannot express:
 - `POST /auth/register` rejects a password equal to `email` or `displayName`.
 - `PATCH /listings/{id}` rejects `status`; publish and archive are separate routes.
 - `PATCH /listings/{id}/images/order` must reference only that listing's images.
-- A listing may have at most 30 images; `sizeBytes` is capped at 15 MiB (`15728640`).
+- A listing may have at most 30 images; `sizeBytes` is capped at 5 MiB (`5242880`).
 - Ownership and role checks run after schema validation.
 
 ## CORS

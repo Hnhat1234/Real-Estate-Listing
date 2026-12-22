@@ -6,10 +6,10 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:-postgres}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
     ports:
-      - "${POSTGRES_PORT:-5432}:5432"
+      - "${POSTGRES_PORT:-5433}:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
-      - ./database/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+      - ./database/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro,z
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
       interval: 5s
@@ -19,7 +19,7 @@ services:
   backend:
     image: node:22-alpine
     working_dir: /app
-    command: sh -c "npm install --no-audit --no-fund && npm run dev"
+    command: sh -c "npm run db:migrate && npm run dev"
     environment:
       NODE_ENV: development
       PORT: 3001
@@ -40,11 +40,14 @@ services:
     ports:
       - "3001:3001"
     volumes:
-      - ./backend:/app
-      - /app/node_modules
+      - ./backend:/app:z
+      - backend_node_modules:/app/node_modules
+      - ./database:/database:ro,z
+      - ./public_lambda:/public_lambda:ro,z
     depends_on:
       db:
         condition: service_healthy
 
 volumes:
   pgdata:
+  backend_node_modules:

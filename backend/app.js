@@ -1,6 +1,9 @@
 const crypto = require('node:crypto');
 const express = require('express');
 const authRoutes = require('./src/modules/auth/routes');
+const listingRoutes = require('./src/modules/listings/routes');
+const adminRoutes = require('./src/modules/admin/routes');
+const locationRoutes = require('./src/modules/locations/routes');
 
 const app = express();
 
@@ -30,6 +33,12 @@ app.get(['/health', '/v1/health'], (req, res) => {
 
 app.use('/', authRoutes);
 app.use('/v1', authRoutes);
+app.use('/', listingRoutes);
+app.use('/v1', listingRoutes);
+app.use('/', adminRoutes);
+app.use('/v1', adminRoutes);
+app.use('/', locationRoutes);
+app.use('/v1', locationRoutes);
 
 app.use((req, res) => {
   res.status(404).json({
@@ -46,9 +55,12 @@ app.use((err, req, res, next) => {
   if (res.headersSent) return next(err);
 
   const isApp = Boolean(err && err.isAppError);
-  const status = isApp ? err.status : err && err.status === 400 ? 400 : 500;
-  const code = isApp ? err.code : status === 400 ? 'VALIDATION_FAILED' : 'INTERNAL_ERROR';
-  const message = status === 500 ? 'Internal server error.' : err.message;
+  const isTooLarge = err?.status === 413 && err.type === 'entity.too.large';
+  const status = isApp ? err.status : isTooLarge ? 413 : err?.status === 400 ? 400 : 500;
+  const defaultCodes = { 400: 'VALIDATION_FAILED', 413: 'PAYLOAD_TOO_LARGE' };
+  const code = isApp ? err.code : defaultCodes[status] || 'INTERNAL_ERROR';
+  const message = status === 500 ? 'Internal server error.'
+    : isTooLarge ? 'JSON body exceeds the 1 MiB limit.' : err.message;
 
   if (status >= 500) {
     console.error(JSON.stringify({ level: 'error', requestId: req.id, message: err.message, stack: err.stack }));

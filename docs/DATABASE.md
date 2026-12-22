@@ -242,7 +242,7 @@ Keep labels in a table (not JSONB) so search can join on `name` and so per-label
 
 ### `locations`
 
-A curated lookup for autocomplete, refreshed by a seed script, not user-generated.
+A curated lookup for the implemented public `GET /locations/suggest` endpoint, separate from user-generated listings. The baseline schema already creates this table, so the endpoint requires no new migration. A curated dataset and import script are not included yet; the table must be populated before real location suggestions are available. Store points as WGS84 longitude/latitude; the API projects them to numeric `lat` and `lng` fields.
 
 ```sql
 CREATE TABLE locations (
@@ -362,19 +362,24 @@ For `distance` sort, the cursor carries `distance_m` rounded to 3 decimals plus 
 
 ## Migrations
 
-- Tool: `drizzle-kit`. Schema in `database/schema/*.ts`; generated SQL in `database/migrations/*.sql`; snapshots committed.
+- Baseline: `database/schema.sql` is the initial schema. The backend runner records it in `schema_migrations` as `0000_schema.sql`.
+- Forward migrations live in `database/migrations/` as `NNNN_description.sql` and run in filename order. Never edit `schema.sql` or an applied migration; the runner checks SHA-256 checksums and fails on a mismatch. Add a new file instead.
+- Runner: `backend/src/db/migrate.js` (plain Node + `pg`, no extra dependencies). It takes `pg_advisory_lock(4921)`, runs each file in a transaction, and stores name, checksum, and `applied_at` in `schema_migrations`. Files that manage their own `BEGIN`/`COMMIT`, or start with `-- migrate:no-transaction` (for `CREATE INDEX CONCURRENTLY`), run without the wrapper transaction.
+- Commands from `backend/`:
+  - `npm run db:migrate` or `npm run db:init` — apply the baseline and any pending migrations; safe to re-run. If a database already has the schema (for example initialized by Docker's `schema.sql` mount), the baseline is adopted instead of re-run.
+  - `npm run db:status` — show applied, pending, and modified migrations.
 - **Forward-only in shared environments.** No down migrations in `staging`/`prod`; fix forward.
 - Use expand/contract for breaking changes: add nullable column → backfill → switch reads → drop old column in a later release.
-- Applied by a dedicated `MigrateLambda` (same VPC and security group as the API Lambda) invoked from CI after `cdk deploy`, guarded by `pg_advisory_lock(4921)` so concurrent runs are safe.
-- Local: `pnpm db:migrate` runs the same SQL against the Docker Postgres.
-- Every migration must be reviewed for lock duration; `CREATE INDEX CONCURRENTLY` for large tables (run outside a transaction, which drizzle supports via a separate migration file).
+- Applied by a dedicated MigrateLambda (`backend/migrate.js`, handler `migrate.handler`) invoked from CI after deploy via `aws lambda invoke`; it calls the same runner, so it shares the `pg_advisory_lock(4921)` guard. The backend workflow deploys and invokes it automatically.
+- Local: `npm run db:migrate` runs the same SQL against the Docker Postgres; Docker Compose runs it before starting the backend.
+- Every migration must be reviewed for lock duration; `CREATE INDEX CONCURRENTLY` for large tables (run outside a transaction with a file marked `-- migrate:no-transaction`).
 
 ## Connection handling
 
-- Use **RDS Proxy** with IAM authentication when Learner Lab supports it and provides a compatible role. If the lab cannot provision the proxy, connect Lambda to the private RDS instance endpoint and read the database username and password from Secrets Manager at runtime.
-- `pg` pool size 1 per execution environment; RDS Proxy multiplexes across concurrency.
+- Connect Lambdas directly to the private RDS instance endpoint; the pool is a single `pg.Pool` per execution environment configured from Lambda environment variables (or runtime secret loading when deployed that way).
+- `pg` pool size 1 per execution environment; keep Lambda concurrency sized so connections stay within the RDS limit.
 - Set `statement_timeout = 5s` and `idle_in_transaction_session_timeout = 10s`.
-- If transaction pooling mode is used, disable prepared statements in the driver (`prepare: false`) — unnamed statements only.
+- Use unnamed statements (`prepare: false`) only when a pooling layer requires it; direct RDS connections can use the default prepared statements.
 
 ## Retention and cleanup
 
@@ -384,3 +389,23 @@ For `distance` sort, the cursor carries `distance_m` rounded to 3 decimals plus 
 - `one_time_tokens` are deleted 24 hours after `expires_at`.
 - RDS automated backups: 7 days (dev), 14 days (prod); PITR enabled.
 - `pg_stat_statements` enabled in the parameter group for slow-query review.
+
+## Account administration audit
+
+Migration `database/migrations/0001_account_admin_audit.sql` adds `account_admin_audit` to existing and fresh databases. Run the migration runner after schema initialization. Rows record `actor_id`, `user_id`, `field` (`role` or `status`), `previous_value`, `new_value`, `reason`, `request_id`, and `created_at`. Account IDs reference `users`. An index on `(user_id, created_at DESC)` supports account history lookup.
+
+Admin account mutations hold transaction advisory lock `4922`, then lock and revalidate the acting Admin and target user. Role/status changes, token-version increments, refresh-token revocation, and audit insertion commit together. Requests that leave the value unchanged return without another audit record. The last active Admin cannot be demoted or disabled through these APIs.
+
+## Listing administration audit
+
+Migration `0002_listing_admin_audit.sql` adds `listing_admin_audit`. It records `actor_id`, `listing_id`, `previous_status`, `new_status`, `reason`, `request_id`, and `created_at`. The actor and listing reference their existing tables. A check constraint permits the administrative transitions `published` to `archived` and `archived` to `draft`. An index on `(listing_id, created_at DESC)` supports listing history lookup.
+
+Administrative transitions hold a shared row lock on the acting Admin account and an update lock on the listing. Access is rechecked inside the transaction. State and audit commit together or roll back together. Archive/unarchive never clears `deleted_at`, changes ownership, or deletes images. Soft-deleted listings return `404`. The existing baseline remains unchanged, and the migration runner applies the new table to existing databases.
+
+## Image moderation state and audit
+
+Migration `0003_image_moderation.sql` extends `listing_images` with `processing_version` (UUID generated for existing and new rows), `reprocess_requested_at`, `moderation_decision`, `moderation_reason`, `moderated_by`, and `moderated_at`. Manual decisions are `approve` or `reject`; automatic processing retains the three existing image states. Reprocessing resets the image to pending with a new generation and clears the manual decision and labels. Retrying a pending reprocess request reuses its generation.
+
+`image_admin_audit` records actor, image ID, listing ID, action, previous/new image status, reason, generation, request ID, and time. The image ID is retained without a foreign key so that deleting an image preserves its audit trail. The listing and actor reference their existing tables. An index on image ID and timestamp supports history lookup.
+
+Workers and Admin mutations lock the listing before the image and update state transactionally. Workers skip completed images, manual decisions, and stale generations. An Admin holds its account row under a shared lock while applying a decision. Rejected sources are retained in private S3 storage for review. Explicit image deletion still removes the source and image row.

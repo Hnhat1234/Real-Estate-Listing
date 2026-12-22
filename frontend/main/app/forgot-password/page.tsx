@@ -39,12 +39,7 @@ export default function ForgotPasswordPage() {
 
   return (
     <div className="mx-auto flex max-w-md flex-col gap-6 px-6 py-12">
-      <div>
-        <h1 className="text-2xl font-semibold">Forgot password</h1>
-        <p className="mt-1 text-sm text-zinc-600 dark:text-zinc-400">
-          Enter your email and we will send a reset link.
-        </p>
-      </div>
+      <h1 className="text-2xl font-semibold">Forgot password</h1>
 
       <form onSubmit={handleSubmit} noValidate className="flex flex-col gap-4">
         <div className="flex flex-col gap-1">
@@ -62,20 +57,20 @@ export default function ForgotPasswordPage() {
             className="rounded-md border border-zinc-300 px-3 py-2 text-sm dark:border-zinc-700 dark:bg-zinc-950"
           />
           {emailError && (
-            <p id="email-error" className="text-sm text-red-600">
+            <p id="email-error" className="text-sm text-red-600 dark:text-red-400">
               {emailError}
             </p>
           )}
         </div>
 
         {formError && (
-          <p role="alert" className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700">
+          <p role="alert" className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700 dark:bg-red-950 dark:text-red-300">
             {formError}
           </p>
         )}
 
         {sent && (
-          <p role="status" className="rounded-md bg-green-50 px-3 py-2 text-sm text-green-700">
+          <p role="status" className="rounded-md bg-green-50 px-3 py-2 text-sm text-green-700 dark:bg-green-950 dark:text-green-300">
             If the account exists, a reset link has been sent.
           </p>
         )}

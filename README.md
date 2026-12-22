@@ -20,7 +20,7 @@
 | API | Amazon API Gateway (HTTP API) | Lambda authorizer validating self-issued JWTs |
 | Auth | Custom JWT (HS256) + opaque refresh tokens | scrypt password hashing; no managed identity provider |
 | AI/ML | Amazon Rekognition | `DetectLabels` + `DetectModerationLabels` |
-| Database | Amazon RDS for PostgreSQL 16 + PostGIS | RDS Proxy if available in the lab |
+| Database | Amazon RDS for PostgreSQL 16 + PostGIS | Direct RDS access from Lambda inside the VPC; no RDS Proxy |
 | Storage | Amazon S3 | Media bucket, private, presigned access |
 | Infrastructure | AWS CDK v2 (TypeScript) | Planned infrastructure as code |
 | CI/CD | GitHub Actions + OIDC | No long-lived AWS keys |
@@ -30,22 +30,31 @@
 
 ```mermaid
 flowchart LR
-  U[Browser] -->|HTTPS| CF[CloudFront]
-  CF --> S3W[(S3: web assets)]
-  U -->|REST API| APIGW[API Gateway]
-  APIGW -.->|bearer token| AU[Lambda authorizer]
-  AU -.->|signing key| SM[(Secrets Manager)]
-  APIGW --> L[Lambda: API]
-  L --> P[(RDS Proxy)]
-  P --> DB[(RDS PostgreSQL/PostGIS)]
-  L -.->|returns presigned URL via API Gateway| U
-  U -->|PUT presigned| S3M[(S3: media)]
-  S3M -->|ObjectCreated on listings/| LI[Lambda: image ingester]
-  LI --> R[Rekognition]
-  LI --> P
+  U[Users] --> CF[CloudFront]
+  CF --> S3W[(S3: Website bucket)]
+  CF --> S3I[(S3: Image bucket)]
+  CF --> APIGW[API Gateway]
+  APIGW -->|Image upload and processing routes| L[Lambda: public image]
+  L --> REK[Amazon Rekognition]
+  APIGW -->|Invoke Lambda| VPC
+
+  subgraph VPC["VPC: 10.0.0.0/16"]
+    subgraph AZA[AZ A]
+      PUBA["Public subnet 10.0.0.0/24"]
+      subgraph PRIVA["Private subnet 10.0.10.0/24"]
+        LA[Lambda: backend] --> RDSA[(RDS)]
+      end
+    end
+    subgraph AZB[AZ B]
+      PUBB["Public subnet 10.0.1.0/24"]
+      subgraph PRIVB["Private subnet 10.0.11.0/24"]
+        LB[Lambda: backend] --> RDSB[(RDS)]
+      end
+    end
+  end
 ```
 
-The browser uploads photos directly to S3. An `ObjectCreated` event for the `listings/` key prefix triggers the ingester Lambda to run Rekognition and save the results. If Learner Lab cannot provision RDS Proxy, the Lambdas connect to the private RDS instance endpoint and read database credentials from Secrets Manager. See [docs/AWS.md](docs/AWS.md).
+CloudFront fronts the website bucket, image bucket, and API Gateway. API Gateway invokes the backend Lambda inside the VPC (direct RDS access, no RDS Proxy) for auth, listing/search/admin APIs, and database work, and the public image Lambda outside the VPC for image upload/object and processing routes. The public image Lambda is the only function that interacts with S3 and Rekognition (presigned uploads, media object checks/reads/deletes, and `DetectLabels`/`DetectModerationLabels`); it invokes the private backend for authentication, authorization, and database reads/writes. The browser uploads photos directly to S3, and S3 `ObjectCreated` events under `listings/` also trigger the public image Lambda. See [AWS architecture](docs/AWS.md).
 
 ## Directory Structure
 
@@ -57,7 +66,7 @@ backend/      Node.js Lambda service
 frontend/     Next.js app (static build for S3)
 docs/         Architecture, design, and operational documentation
 scripts/      Local development and release helper scripts
-public_lambda/ Public lambda to interact with Public API endpoints.
+public_lambda/ Public Lambda for S3 uploads/objects and Rekognition (image routes).
 ```
 
 ## Getting Started
@@ -77,7 +86,7 @@ Environment variables:
 | --- | --- | --- |
 | `NEXT_PUBLIC_API_URL` | frontend | API Gateway base URL |
 | `NEXT_PUBLIC_MAP_TILE_URL` | frontend | Map tile source |
-| `DB_HOST` / `DB_NAME` / `DB_USER` | backend | Local PostgreSQL or the planned RDS Proxy IAM connection. For direct private RDS, use the instance endpoint and load the DB user and password from Secrets Manager. |
+| `DB_HOST` / `DB_NAME` / `DB_USER` | backend | Local PostgreSQL or the private RDS instance endpoint. Load the DB user and password from Secrets Manager for deployed Lambdas. |
 | `MEDIA_BUCKET` | backend | Media bucket name |
 | `AUTH_JWT_SECRET` | backend | Local-only signing key; deployed value comes from Secrets Manager |
 | `AUTH_JWT_SECRET_ARN` | backend | Secrets Manager ARN of the HS256 signing key |
@@ -96,7 +105,7 @@ The planned integration and end-to-end tests are described in [docs/TESTING.md](
 
 ## Deployment
 
-The course deployment defaults to `us-east-1`. Set `AWS_REGION` to `us-west-2` if using that region for all regional resources. Both GitHub Actions workflows give the repository variable `AWS_REGION` precedence over their `us-east-1` default. Use the provided `LabRole` for Lambda. See [deployment notes](docs/DEPLOYMENT.md#aws-learner-lab) for temporary credentials and the S3 photo trigger.
+The course deployment defaults to `us-east-1`. Set `AWS_REGION` to `us-west-2` if using that region for all regional resources. Both GitHub Actions workflows give the repository variable `AWS_REGION` precedence over their `us-east-1` default. Use the provided `LabRole` for Lambda.
 
 ## Documentation
 
@@ -107,11 +116,10 @@ The course deployment defaults to `us-east-1`. Set `AWS_REGION` to `us-west-2` i
 - [docs/BACKEND.md](docs/BACKEND.md): Lambda service structure, JWT auth implementation, and media pipeline.
 - [docs/FRONTEND.md](docs/FRONTEND.md): Next.js rendering strategy, routes, and components.
 - [docs/TESTING.md](docs/TESTING.md): test strategy and tooling.
-- [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md): infrastructure deployment, environments, and operations.
 
 ## Status
 
-The repo has an Express Lambda handler serving `GET /health`, a Next.js starter that exports a static site, and a PostgreSQL/PostGIS schema for Docker Compose. GitHub Actions previously updated Lambda and API Gateway and synced the static site to S3 in `ap-southeast-2`. The Learner Lab deployment is unverified. Application features and CDK stacks are still planned. See [deployment status](docs/DEPLOYMENT.md#current-status).
+The repo has an Express Lambda handler serving `GET /health`, authentication, listing CRUD and public listing APIs, and listing-image management. Rekognition processing is packaged separately under `public_lambda`. The Next.js app currently contains auth pages and a dashboard shell; listing UI pages are planned. GitHub Actions previously updated Lambda and API Gateway and synced the static site to S3 in `ap-southeast-2`. The Learner Lab deployment is unverified. CDK stacks are still planned.
 
 ## Contributing
 

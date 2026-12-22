@@ -1,0 +1,14 @@
+{
+  "name": "real-estate-public-lambda",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "build": "node --check handler.js && node --check rekognition.js"
+  },
+  "dependencies": {
+    "@aws-sdk/client-lambda": "^3.1194.0",
+    "@aws-sdk/client-rekognition": "^3.1194.0",
+    "@aws-sdk/client-s3": "^3.1194.0",
+    "@aws-sdk/s3-request-presigner": "^3.1194.0"
+  }
+}

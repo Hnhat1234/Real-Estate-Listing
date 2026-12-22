@@ -31,6 +31,14 @@ function getConfig() {
       maxAttempts: Number(process.env.LOGIN_MAX_ATTEMPTS || 5),
       lockMinutes: Number(process.env.LOGIN_LOCK_MINUTES || 15),
     },
+    media: {
+      bucket: process.env.MEDIA_BUCKET,
+      region: process.env.REGION || 'us-east-1',
+      publicBaseUrl: process.env.MEDIA_PUBLIC_BASE_URL || null,
+      uploadExpiresSeconds: Number(process.env.MEDIA_UPLOAD_TTL_SECONDS || 300),
+      maxImageBytes: Math.min(Number(process.env.MAX_IMAGE_BYTES || 5242880), 5242880),
+      maxImagesPerListing: Number(process.env.MAX_IMAGES_PER_LISTING || 30),
+    },
     webOrigin: process.env.WEB_ORIGIN || 'http://localhost:3000',
     nodeEnv: process.env.NODE_ENV || 'development',
   };

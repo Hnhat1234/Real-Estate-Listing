@@ -6,6 +6,7 @@ on:
     paths:
       - "docs/API.md"
       - "backend/**"
+      - "database/**"
       - "scripts/**"
       - ".github/workflows/deploy-backend.yml"
   workflow_dispatch:
@@ -29,13 +30,43 @@ env:
   API_NAME: ${{ vars.API_NAME || 'real-easte-listing-dev' }}
   API_STAGE: ${{ vars.API_STAGE || 'v1' }}
   LAMBDA_FUNCTION_NAME: ${{ vars.LAMBDA_FUNCTION_NAME || 'real-estate-listing-dev-database' }}
+  IMAGE_LAMBDA_FUNCTION_NAME: ${{ vars.IMAGE_LAMBDA_FUNCTION_NAME }}
   LAMBDA_ALIAS: ${{ vars.LAMBDA_ALIAS }}
+  MIGRATE_LAMBDA_FUNCTION_NAME: ${{ vars.MIGRATE_LAMBDA_FUNCTION_NAME || 'real-estate-listing-dev-migrate' }}
   CORS_ALLOW_ORIGIN: ${{ vars.CORS_ALLOW_ORIGIN }}
+  ADMIN_PASSWORD: ${{ secrets.ADMIN_PASSWORD }}
 
 jobs:
   build-and-test:
     if: ${{ github.event_name != 'workflow_dispatch' || github.event.inputs.action != 'delete' }}
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgis/postgis:16-3.4
+        env:
+          POSTGRES_PASSWORD: integration-test-only
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      RUN_ADMIN_DB_TESTS: "1"
+      RUN_LOCATION_DB_TESTS: "1"
+      RUN_LISTING_DB_TESTS: "1"
+      PGHOST: 127.0.0.1
+      PGPORT: "5432"
+      PGUSER: postgres
+      PGPASSWORD: integration-test-only
+      PGDATABASE: postgres
+      DB_HOST: 127.0.0.1
+      DB_PORT: "5432"
+      DB_USER: postgres
+      DB_PASSWORD: integration-test-only
+      DB_NAME: postgres
+      DB_SSL: "false"
     defaults:
       run:
         working-directory: backend
@@ -75,6 +106,46 @@ jobs:
         env:
           LAMBDA_ROLE_ARN: ${{ vars.LAMBDA_ROLE_ARN }}
         run: bash scripts/deploy-lambda.sh
+      
+      - name: Deploy Public Lambda
+        env:
+          LAMBDA_ROLE_ARN: ${{ vars.LAMBDA_ROLE_ARN }}
+          LAMBDA_FUNCTION_NAME: ${{ env.IMAGE_LAMBDA_FUNCTION_NAME }}
+          LAMBDA_HANDLER: handler.handler
+          LAMBDA_INCLUDE: public_lambda/
+          LAMBDA_TIMEOUT: 60
+        run: bash scripts/deploy-lambda.sh
+
+      - name: Deploy Migrate Lambda
+        env:
+          LAMBDA_FUNCTION_NAME: ${{ env.MIGRATE_LAMBDA_FUNCTION_NAME }}
+          LAMBDA_ROLE_ARN: ${{ vars.LAMBDA_ROLE_ARN }}
+          LAMBDA_HANDLER: migrate.handler
+          LAMBDA_TIMEOUT: 60
+          LAMBDA_ALIAS: ""
+          LAMBDA_INCLUDE: "migrate.js src/db src/lib"
+          LAMBDA_ENV_VARS: "ADMIN_PASSWORD"
+        run: bash scripts/deploy-lambda.sh
+
+      - name: Run database migrations
+        run: |
+          aws lambda invoke \
+            --function-name "${MIGRATE_LAMBDA_FUNCTION_NAME}" \
+            --payload '{"action":"migrate"}' \
+            --cli-binary-format raw-in-base64-out \
+            /tmp/migrate-out.json
+          cat /tmp/migrate-out.json
+          jq -e '.ok == true' /tmp/migrate-out.json >/dev/null
+
+      - name: Initialize admin account
+        run: |
+          aws lambda invoke \
+            --function-name "${MIGRATE_LAMBDA_FUNCTION_NAME}" \
+            --payload '{"action":"init-admin"}' \
+            --cli-binary-format raw-in-base64-out \
+            /tmp/init-admin-out.json
+          cat /tmp/init-admin-out.json
+          jq -e '.ok == true' /tmp/init-admin-out.json >/dev/null
 
       - name: Sync API Gateway
         run: bash scripts/api-gateway.sh apply
