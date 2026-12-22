@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";
 import { ApiError } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
-import { validateEmail } from "@/lib/validation";
+import { validateLoginName } from "@/lib/validation";
 
 interface FieldErrors {
   email?: string;
@@ -26,7 +26,7 @@ export default function LoginPage() {
     setFormError(null);
 
     const nextErrors: FieldErrors = {};
-    const emailError = validateEmail(email);
+    const emailError = validateLoginName(email);
     if (emailError) nextErrors.email = emailError;
     if (!password) nextErrors.password = "Password is required.";
     setErrors(nextErrors);
@@ -62,22 +62,17 @@ export default function LoginPage() {
 
   return (
     <div className="mx-auto flex max-w-md flex-col gap-6 px-6 py-12">
-      <div>
-        <h1 className="text-2xl font-semibold">Login</h1>
-        <p className="mt-1 text-sm text-zinc-600 dark:text-zinc-400">
-          Sign in to manage your listings.
-        </p>
-      </div>
+      <h1 className="text-2xl font-semibold">Login</h1>
 
       <form onSubmit={handleSubmit} noValidate className="flex flex-col gap-4">
         <div className="flex flex-col gap-1">
           <label htmlFor="email" className="text-sm font-medium">
-            Email
+            Email or name
           </label>
           <input
             id="email"
-            type="email"
-            autoComplete="email"
+            type="text"
+            autoComplete="username"
             value={email}
             onChange={(event) => setEmail(event.target.value)}
             aria-invalid={Boolean(errors.email)}
@@ -85,7 +80,7 @@ export default function LoginPage() {
             className="rounded-md border border-zinc-300 px-3 py-2 text-sm dark:border-zinc-700 dark:bg-zinc-950"
           />
           {errors.email && (
-            <p id="email-error" className="text-sm text-red-600">
+            <p id="email-error" className="text-sm text-red-600 dark:text-red-400">
               {errors.email}
             </p>
           )}
@@ -106,14 +101,14 @@ export default function LoginPage() {
             className="rounded-md border border-zinc-300 px-3 py-2 text-sm dark:border-zinc-700 dark:bg-zinc-950"
           />
           {errors.password && (
-            <p id="password-error" className="text-sm text-red-600">
+            <p id="password-error" className="text-sm text-red-600 dark:text-red-400">
               {errors.password}
             </p>
           )}
         </div>
 
         {formError && (
-          <p role="alert" className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700">
+          <p role="alert" className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700 dark:bg-red-950 dark:text-red-300">
             {formError}
           </p>
         )}

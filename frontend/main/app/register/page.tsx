@@ -64,12 +64,7 @@ export default function RegisterPage() {
 
   return (
     <div className="mx-auto flex max-w-md flex-col gap-6 px-6 py-12">
-      <div>
-        <h1 className="text-2xl font-semibold">Create an account</h1>
-        <p className="mt-1 text-sm text-zinc-600 dark:text-zinc-400">
-          Register to start posting listings.
-        </p>
-      </div>
+      <h1 className="text-2xl font-semibold">Create an account</h1>
 
       <form onSubmit={handleSubmit} noValidate className="flex flex-col gap-4">
         <div className="flex flex-col gap-1">
@@ -87,7 +82,7 @@ export default function RegisterPage() {
             className="rounded-md border border-zinc-300 px-3 py-2 text-sm dark:border-zinc-700 dark:bg-zinc-950"
           />
           {errors.displayName && (
-            <p id="displayName-error" className="text-sm text-red-600">
+            <p id="displayName-error" className="text-sm text-red-600 dark:text-red-400">
               {errors.displayName}
             </p>
           )}
@@ -108,7 +103,7 @@ export default function RegisterPage() {
             className="rounded-md border border-zinc-300 px-3 py-2 text-sm dark:border-zinc-700 dark:bg-zinc-950"
           />
           {errors.email && (
-            <p id="email-error" className="text-sm text-red-600">
+            <p id="email-error" className="text-sm text-red-600 dark:text-red-400">
               {errors.email}
             </p>
           )}
@@ -128,18 +123,18 @@ export default function RegisterPage() {
             aria-describedby={errors.password ? "password-error" : "password-hint"}
             className="rounded-md border border-zinc-300 px-3 py-2 text-sm dark:border-zinc-700 dark:bg-zinc-950"
           />
-          <p id="password-hint" className="text-xs text-zinc-500">
+          <p id="password-hint" className="text-xs text-zinc-500 dark:text-zinc-400">
             At least 12 characters.
           </p>
           {errors.password && (
-            <p id="password-error" className="text-sm text-red-600">
+            <p id="password-error" className="text-sm text-red-600 dark:text-red-400">
               {errors.password}
             </p>
           )}
         </div>
 
         {formError && (
-          <p role="alert" className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700">
+          <p role="alert" className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700 dark:bg-red-950 dark:text-red-300">
             {formError}
           </p>
         )}

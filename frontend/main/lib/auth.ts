@@ -104,3 +104,25 @@ export async function verifyEmail(token: string): Promise<void> {
 export async function getMe(): Promise<User> {
   return apiRequest<User>("/me");
 }
+
+export interface UpdateProfileInput {
+  displayName?: string;
+  email?: string;
+}
+
+export async function updateProfile(input: UpdateProfileInput): Promise<User> {
+  return apiRequest<User>("/me", {
+    method: "PATCH",
+    body: input,
+  });
+}
+
+export async function changePassword(
+  currentPassword: string,
+  newPassword: string,
+): Promise<void> {
+  await apiRequest<void>("/me/password", {
+    method: "PATCH",
+    body: { currentPassword, newPassword },
+  });
+}

@@ -54,16 +54,11 @@ function ResetPasswordForm() {
 
   return (
     <div className="mx-auto flex max-w-md flex-col gap-6 px-6 py-12">
-      <div>
-        <h1 className="text-2xl font-semibold">Reset password</h1>
-        <p className="mt-1 text-sm text-zinc-600 dark:text-zinc-400">
-          Choose a new password for your account.
-        </p>
-      </div>
+      <h1 className="text-2xl font-semibold">Reset password</h1>
 
       {done ? (
         <div className="flex flex-col gap-4">
-          <p role="status" className="rounded-md bg-green-50 px-3 py-2 text-sm text-green-700">
+          <p role="status" className="rounded-md bg-green-50 px-3 py-2 text-sm text-green-700 dark:bg-green-950 dark:text-green-300">
             Password updated. You can now log in with your new password.
           </p>
           <Link href="/login" className="text-sm hover:underline">
@@ -73,7 +68,7 @@ function ResetPasswordForm() {
       ) : (
         <form onSubmit={handleSubmit} noValidate className="flex flex-col gap-4">
           {!token && (
-            <p role="alert" className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700">
+            <p role="alert" className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700 dark:bg-red-950 dark:text-red-300">
               Reset token is missing from the URL.
             </p>
           )}
@@ -92,11 +87,11 @@ function ResetPasswordForm() {
               aria-describedby={passwordError ? "newPassword-error" : "newPassword-hint"}
               className="rounded-md border border-zinc-300 px-3 py-2 text-sm dark:border-zinc-700 dark:bg-zinc-950"
             />
-            <p id="newPassword-hint" className="text-xs text-zinc-500">
+            <p id="newPassword-hint" className="text-xs text-zinc-500 dark:text-zinc-400">
               At least 12 characters.
             </p>
             {passwordError && (
-              <p id="newPassword-error" className="text-sm text-red-600">
+              <p id="newPassword-error" className="text-sm text-red-600 dark:text-red-400">
                 {passwordError}
               </p>
             )}
@@ -117,14 +112,14 @@ function ResetPasswordForm() {
               className="rounded-md border border-zinc-300 px-3 py-2 text-sm dark:border-zinc-700 dark:bg-zinc-950"
             />
             {confirmError && (
-              <p id="confirmPassword-error" className="text-sm text-red-600">
+              <p id="confirmPassword-error" className="text-sm text-red-600 dark:text-red-400">
                 {confirmError}
               </p>
             )}
           </div>
 
           {formError && (
-            <p role="alert" className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700">
+            <p role="alert" className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700 dark:bg-red-950 dark:text-red-300">
               {formError}
             </p>
           )}
@@ -148,7 +143,7 @@ function ResetPasswordForm() {
 
 export default function ResetPasswordPage() {
   return (
-    <Suspense fallback={<p className="p-8 text-sm text-zinc-500">Loading...</p>}>
+    <Suspense fallback={<p className="p-8 text-sm text-zinc-500 dark:text-zinc-400">Loading...</p>}>
       <ResetPasswordForm />
     </Suspense>
   );

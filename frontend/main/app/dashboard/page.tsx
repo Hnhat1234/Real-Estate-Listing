@@ -1,82 +1,96 @@
 "use client";
 
-import { useRouter } from "next/navigation";
+import Link from "next/link";
+import { useEffect, useState } from "react";
+import { AdminNav } from "@/components/AdminNav";
+import { RequireAuth, RequireRole } from "@/components/RequireAuth";
+import { ApiError, apiRequest } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
-import { RequireAuth } from "@/components/RequireAuth";
+import type { ListingSummary, Page, UserRole } from "@/lib/types";
 
-function DashboardContent() {
-  const router = useRouter();
-  const { user, logout } = useAuth();
-  if (!user) return null;
+const DASHBOARD_ROLES: UserRole[] = ["agent", "admin"];
 
-  async function handleLogout() {
-    await logout();
-    router.replace("/login");
-  }
+function AgentDashboard() {
+  const [listings, setListings] = useState<ListingSummary[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
 
-  const canManageListings = user.role === "agent" || user.role === "admin";
+  useEffect(() => {
+    let cancelled = false;
+    apiRequest<Page<ListingSummary>>("/me/listings")
+      .then((result) => {
+        if (!cancelled) setListings(result.data);
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setError(err instanceof ApiError ? err.message : "Unable to load your listings.");
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   return (
     <div className="mx-auto flex max-w-3xl flex-col gap-6 px-6 py-12">
-      <div className="flex items-start justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-semibold">Dashboard</h1>
-          <p className="mt-1 text-sm text-zinc-600 dark:text-zinc-400">
-            Welcome, {user.displayName ?? user.email}.
-          </p>
-        </div>
-        <button
-          type="button"
-          onClick={handleLogout}
-          className="rounded-md border border-zinc-300 px-3 py-1 text-sm hover:bg-zinc-100 dark:border-zinc-700 dark:hover:bg-zinc-900"
+      <div className="flex items-center justify-between gap-4">
+        <h1 className="text-2xl font-semibold">Dashboard</h1>
+        <Link
+          href="/dashboard/listings/new"
+          className="rounded-md bg-zinc-900 px-4 py-2 text-sm font-medium text-white hover:bg-zinc-700 dark:bg-white dark:text-black dark:hover:bg-zinc-200"
         >
-          Logout
-        </button>
+          New listing
+        </Link>
       </div>
-
-      <section className="rounded-lg border border-zinc-200 p-4 dark:border-zinc-800">
-        <h2 className="text-lg font-medium">Account</h2>
-        <dl className="mt-3 grid grid-cols-1 gap-2 text-sm sm:grid-cols-2">
-          <div>
-            <dt className="text-zinc-500">Email</dt>
-            <dd>{user.email}</dd>
-          </div>
-          <div>
-            <dt className="text-zinc-500">Display name</dt>
-            <dd>{user.displayName ?? "—"}</dd>
-          </div>
-          <div>
-            <dt className="text-zinc-500">Role</dt>
-            <dd className="capitalize">{user.role}</dd>
-          </div>
-          <div>
-            <dt className="text-zinc-500">Email verified</dt>
-            <dd>{user.emailVerified ? "Yes" : "No"}</dd>
-          </div>
-        </dl>
-      </section>
-
-      <section className="rounded-lg border border-zinc-200 p-4 dark:border-zinc-800">
-        <h2 className="text-lg font-medium">Listings</h2>
-        {canManageListings ? (
-          <p className="mt-2 text-sm text-zinc-600 dark:text-zinc-400">
-            Agent tools for creating and managing listings will be available here.
-          </p>
-        ) : (
-          <p className="mt-2 text-sm text-zinc-600 dark:text-zinc-400">
-            Your account has the user role. Ask an admin to promote you to agent to create
-            listings.
-          </p>
-        )}
-      </section>
+      {error && (
+        <p role="alert" className="text-sm text-red-600 dark:text-red-400">
+          {error}
+        </p>
+      )}
+      {listings === null && !error ? (
+        <p className="text-sm text-zinc-500 dark:text-zinc-400">Loading...</p>
+      ) : listings && listings.length === 0 ? (
+        <p className="text-sm text-zinc-500 dark:text-zinc-400">No listings yet.</p>
+      ) : (
+        <ul className="flex flex-col gap-2">
+          {listings?.map((listing) => (
+            <li
+              key={listing.id}
+              className="rounded-lg border border-zinc-200 p-4 dark:border-zinc-800"
+            >
+              <p className="font-medium">{listing.title}</p>
+              <p className="mt-1 text-sm text-zinc-500 dark:text-zinc-400">
+                {listing.status} · {listing.priceAmount} {listing.currency} ·{" "}
+                {listing.address.city}
+              </p>
+            </li>
+          ))}
+        </ul>
+      )}
     </div>
   );
+}
+
+function AdminDashboard() {
+  return (
+    <div className="mx-auto flex max-w-4xl flex-col gap-6 px-6 py-12">
+      <h1 className="text-2xl font-semibold">Dashboard</h1>
+      <AdminNav />
+    </div>
+  );
+}
+
+function DashboardContent() {
+  const { user } = useAuth();
+  if (!user) return null;
+  return user.role === "admin" ? <AdminDashboard /> : <AgentDashboard />;
 }
 
 export default function DashboardPage() {
   return (
     <RequireAuth>
-      <DashboardContent />
+      <RequireRole roles={DASHBOARD_ROLES}>
+        <DashboardContent />
+      </RequireRole>
     </RequireAuth>
   );
 }

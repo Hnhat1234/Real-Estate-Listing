@@ -20,7 +20,7 @@ export function RequireAuth({ children }: { children: ReactNode }) {
   }, [status, router]);
 
   if (status === "loading") {
-    return <p className="p-8 text-sm text-zinc-500">Checking session...</p>;
+    return <p className="p-8 text-sm text-zinc-500 dark:text-zinc-400">Checking session...</p>;
   }
   if (!user) return null;
   return <>{children}</>;
@@ -33,11 +33,13 @@ export function RequireRole({ roles, children }: { roles: UserRole[]; children: 
   useEffect(() => {
     if (status === "anonymous") {
       router.replace("/login?returnTo=%2Fdashboard");
+    } else if (status === "authenticated" && user && !roles.includes(user.role)) {
+      router.replace("/profile");
     }
-  }, [status, router]);
+  }, [status, user, roles, router]);
 
   if (status === "loading") {
-    return <p className="p-8 text-sm text-zinc-500">Checking session...</p>;
+    return <p className="p-8 text-sm text-zinc-500 dark:text-zinc-400">Checking session...</p>;
   }
   if (!user) return null;
   if (!roles.includes(user.role)) return null;
