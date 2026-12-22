@@ -111,7 +111,7 @@ jobs:
         env:
           LAMBDA_ROLE_ARN: ${{ vars.LAMBDA_ROLE_ARN }}
           LAMBDA_FUNCTION_NAME: ${{ env.IMAGE_LAMBDA_FUNCTION_NAME }}
-          LAMBDA_HANDLER: handler.js
+          LAMBDA_HANDLER: handler.handler
           LAMBDA_INCLUDE: public_lambda/
           LAMBDA_TIMEOUT: 60
         run: bash scripts/deploy-lambda.sh
