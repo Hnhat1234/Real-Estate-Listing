@@ -1,0 +1,4 @@
+.commandcode/
+.env
+backend/
+frontend/
