@@ -36,50 +36,57 @@ async function loadListingImages(db, listingId, includePrivate = true) {
   );
 }
 
+async function createPendingImage(client, listingId, data) {
+  const { media } = getConfig();
+  const countResult = await client.query(
+    `SELECT count(*)::int AS count FROM listing_images WHERE listing_id = $1`,
+    [listingId],
+  );
+  if ((countResult.rows[0]?.count ?? 0) >= media.maxImagesPerListing) {
+    throw forbiddenError(
+      'IMAGE_LIMIT_REACHED',
+      'Listing has reached the maximum number of images.',
+    );
+  }
+
+  const positionResult = await client.query(
+    `SELECT COALESCE(MAX(position) + 1, 0)::int AS position
+     FROM listing_images
+     WHERE listing_id = $1`,
+    [listingId],
+  );
+
+  const imageId = stickyValue('imageId', uuidv7);
+  const s3Key = `listings/${listingId}/${imageId}.${data.extension}`;
+
+  await client.query(
+    `INSERT INTO listing_images (id, listing_id, s3_key, position, status, content_type, size_bytes)
+     VALUES ($1, $2, $3, $4, 'pending', $5, $6)`,
+    [
+      imageId,
+      listingId,
+      s3Key,
+      positionResult.rows[0]?.position ?? 0,
+      data.contentType,
+      data.sizeBytes,
+    ],
+  );
+
+  return { imageId, s3Key };
+}
+
 async function createImageUpload(user, listingId, data) {
   const { media } = getConfig();
   return withTransaction(async (client) => {
     await getListingRowForOwner(client, listingId, user.id, { lock: true });
 
-    const countResult = await client.query(
-      `SELECT count(*)::int AS count FROM listing_images WHERE listing_id = $1`,
-      [listingId],
-    );
-    if ((countResult.rows[0]?.count ?? 0) >= media.maxImagesPerListing) {
-      throw forbiddenError(
-        'IMAGE_LIMIT_REACHED',
-        'Listing has reached the maximum number of images.',
-      );
-    }
-
-    const positionResult = await client.query(
-      `SELECT COALESCE(MAX(position) + 1, 0)::int AS position
-       FROM listing_images
-       WHERE listing_id = $1`,
-      [listingId],
-    );
-
-    const imageId = stickyValue('imageId', uuidv7);
-    const s3Key = `listings/${listingId}/${imageId}.${data.extension}`;
+    const { imageId, s3Key } = await createPendingImage(client, listingId, data);
     const uploadUrl = await s3.presignPutUrl({
       key: s3Key,
       contentType: data.contentType,
       sizeBytes: data.sizeBytes,
       expiresIn: media.uploadExpiresSeconds,
     });
-
-    await client.query(
-      `INSERT INTO listing_images (id, listing_id, s3_key, position, status, content_type, size_bytes)
-       VALUES ($1, $2, $3, $4, 'pending', $5, $6)`,
-      [
-        imageId,
-        listingId,
-        s3Key,
-        positionResult.rows[0]?.position ?? 0,
-        data.contentType,
-        data.sizeBytes,
-      ],
-    );
 
     return {
       imageId,
@@ -88,6 +95,22 @@ async function createImageUpload(user, listingId, data) {
       headers: { 'Content-Type': data.contentType },
       expiresAt: new Date(Date.now() + media.uploadExpiresSeconds * 1000).toISOString(),
     };
+  });
+}
+
+async function createImageDirectUpload(user, listingId, data) {
+  return withTransaction(async (client) => {
+    await getListingRowForOwner(client, listingId, user.id, { lock: true });
+
+    const { imageId, s3Key } = await createPendingImage(client, listingId, data);
+    await s3.putObject({
+      key: s3Key,
+      contentType: data.contentType,
+      sizeBytes: data.sizeBytes,
+      bytes: data.bytes,
+    });
+
+    return { imageId, status: 'pending' };
   });
 }
 
@@ -219,6 +242,7 @@ async function reorderListingImages(user, listingId, imageIds) {
 module.exports = {
   loadListingImages,
   createImageUpload,
+  createImageDirectUpload,
   processImageRow,
   processS3ObjectKey,
   completeImageUpload,

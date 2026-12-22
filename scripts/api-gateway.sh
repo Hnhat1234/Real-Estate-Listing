@@ -140,6 +140,7 @@ else
 fi
 
 image_routes_spec='POST|/listings/{id}/images
+POST|/listings/{id}/images/upload
 POST|/listings/{id}/images/{imageId}/complete
 DELETE|/listings/{id}/images/{imageId}
 GET|/admin/images/{imageId}

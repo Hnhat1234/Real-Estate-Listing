@@ -78,26 +78,7 @@ function parseJson(text: string): unknown {
   }
 }
 
-async function request<T>(path: string, options: RequestOptions): Promise<T> {
-  const { method = "GET", body, auth = true } = options;
-  const headers: Record<string, string> = {};
-  if (body !== undefined) headers["Content-Type"] = "application/json";
-  if (auth) {
-    const token = tokenStore.getAccessToken();
-    if (token) headers.Authorization = `Bearer ${token}`;
-  }
-
-  let response: Response;
-  try {
-    response = await fetch(`${API_BASE}${path}`, {
-      method,
-      headers,
-      body: body === undefined ? undefined : JSON.stringify(body),
-    });
-  } catch {
-    throw new ApiError("NETWORK_ERROR", 0, "Unable to reach the server.");
-  }
-
+async function readResponse<T>(response: Response): Promise<T> {
   if (response.status === 204) {
     return undefined as T;
   }
@@ -120,16 +101,57 @@ async function request<T>(path: string, options: RequestOptions): Promise<T> {
   return data as T;
 }
 
-export async function apiRequest<T>(path: string, options: RequestOptions = {}): Promise<T> {
-  const { retryOnExpired = true } = options;
+async function request<T>(path: string, options: RequestOptions): Promise<T> {
+  const { method = "GET", body, auth = true } = options;
+  const headers: Record<string, string> = {};
+  if (body !== undefined) headers["Content-Type"] = "application/json";
+  if (auth) {
+    const token = tokenStore.getAccessToken();
+    if (token) headers.Authorization = `Bearer ${token}`;
+  }
+
+  let response: Response;
   try {
-    return await request<T>(path, options);
+    response = await fetch(`${API_BASE}${path}`, {
+      method,
+      headers,
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+  } catch {
+    throw new ApiError("NETWORK_ERROR", 0, "Unable to reach the server.");
+  }
+
+  return readResponse<T>(response);
+}
+
+async function rawRequest<T>(path: string, body: Blob, contentType: string): Promise<T> {
+  const headers: Record<string, string> = { "Content-Type": contentType };
+  const token = tokenStore.getAccessToken();
+  if (token) headers.Authorization = `Bearer ${token}`;
+
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE}${path}`, {
+      method: "POST",
+      headers,
+      body,
+    });
+  } catch {
+    throw new ApiError("NETWORK_ERROR", 0, "Unable to reach the server.");
+  }
+
+  return readResponse<T>(response);
+}
+
+async function executeWithRefresh<T>(send: () => Promise<T>, retryOnExpired: boolean): Promise<T> {
+  try {
+    return await send();
   } catch (err) {
     if (err instanceof ApiError && err.status === 401) {
       if (retryOnExpired && err.code === "TOKEN_EXPIRED") {
         const refreshed = await refreshSession();
         if (refreshed) {
-          return request<T>(path, options);
+          return send();
         }
         tokenStore.clear();
       } else if (err.code === "TOKEN_REVOKED" || err.code === "TOKEN_INVALID") {
@@ -138,4 +160,16 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
     }
     throw err;
   }
+}
+
+export async function apiRequest<T>(path: string, options: RequestOptions = {}): Promise<T> {
+  const { retryOnExpired = true } = options;
+  return executeWithRefresh(() => request<T>(path, options), retryOnExpired);
+}
+
+export async function apiUpload<T>(path: string, body: Blob, contentType?: string): Promise<T> {
+  return executeWithRefresh(
+    () => rawRequest<T>(path, body, contentType || body.type),
+    true,
+  );
 }

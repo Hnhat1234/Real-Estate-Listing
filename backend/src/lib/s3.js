@@ -54,6 +54,26 @@ async function presignPutUrl({ key, contentType, sizeBytes, expiresIn }) {
   return getSignedUrl(await getClient(), command, { expiresIn: input.expiresIn });
 }
 
+async function putObject({ key, contentType, sizeBytes, bytes }) {
+  const input = { key, contentType, sizeBytes };
+  const deferred = requestOperation('putObject', input);
+  if (deferred) return deferred.value;
+  if (!Buffer.isBuffer(bytes)) {
+    throw new Error('Image bytes are required to store the upload.');
+  }
+  const [{ PutObjectCommand }] = await loadSdk();
+  await (await getClient()).send(
+    new PutObjectCommand({
+      Bucket: requireBucket(),
+      Key: input.key,
+      ContentType: input.contentType,
+      ContentLength: bytes.length,
+      Body: bytes,
+    }),
+  );
+  return null;
+}
+
 async function presignGetUrl(key, expiresIn = 3600) {
   const input = { key, expiresIn };
   const deferred = requestOperation('presignGet', input);
@@ -118,6 +138,7 @@ async function resolveMediaUrl(key) {
 
 module.exports = {
   presignPutUrl,
+  putObject,
   presignGetUrl,
   headObject,
   getObjectBytes,

@@ -15,7 +15,9 @@ const s3 = new S3Client({ region });
 
 const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
 const imageKey = new RegExp(`^listings/${UUID}/${UUID}\\.(jpg|jpeg|png|webp)$`, 'i');
+const uploadRoute = /^POST (?:\/v1)?\/listings\/\{id\}\/images\/upload$/;
 const imageRoutes = [
+  uploadRoute,
   /^POST (?:\/v1)?\/listings\/\{id\}\/images$/,
   /^POST (?:\/v1)?\/listings\/\{id\}\/images\/\{imageId\}\/complete$/,
   /^DELETE (?:\/v1)?\/listings\/\{id\}\/images\/\{imageId\}$/,
@@ -162,13 +164,23 @@ async function analyzeSource(key, headCache) {
   return { metadata: actual, ...await analyzeImage({ Bytes: bytes }) };
 }
 
-async function performOperation(operation, headCache) {
+async function performOperation(operation, headCache, upload) {
   const name = operation?.name;
   const input = operation?.input;
   if (!name || !input || typeof input !== 'object' || Array.isArray(input)) {
     throw new Error('Invalid image operation.');
   }
   if (name === 'presignPut') {
+    if (
+      !imageKey.test(input.key || '') ||
+      !allowedContentTypes.includes(input.contentType) ||
+      !Number.isInteger(input.sizeBytes) ||
+      input.sizeBytes < 1 ||
+      input.sizeBytes > maxImageBytes()
+    ) {
+      throw requestError(400, 'VALIDATION_FAILED', 'Invalid image upload metadata.');
+    }
+  } else if (name === 'putObject') {
     if (
       !imageKey.test(input.key || '') ||
       !allowedContentTypes.includes(input.contentType) ||
@@ -194,6 +206,23 @@ async function performOperation(operation, headCache) {
         ContentLength: input.sizeBytes,
       }), { expiresIn });
       return { value: url };
+    }
+    if (name === 'putObject') {
+      if (
+        !upload ||
+        upload.contentType !== input.contentType ||
+        upload.bytes.length !== input.sizeBytes
+      ) {
+        throw new Error('Uploaded image data does not match the request.');
+      }
+      await s3.send(new PutObjectCommand({
+        Bucket: requireBucket(),
+        Key: input.key,
+        Body: upload.bytes,
+        ContentType: upload.contentType,
+        ContentLength: upload.bytes.length,
+      }));
+      return { value: null };
     }
     if (name === 'headObject') {
       const result = await fetchHead(input.key);
@@ -227,6 +256,37 @@ function headerValue(headers, name) {
   return key ? headers[key] : undefined;
 }
 
+function withoutHeader(headers, name) {
+  const result = {};
+  for (const [key, value] of Object.entries(headers || {})) {
+    if (key.toLowerCase() !== name.toLowerCase()) result[key] = value;
+  }
+  return result;
+}
+
+function setHeader(headers, name, value) {
+  const result = withoutHeader(headers, name);
+  result[name] = value;
+  return result;
+}
+
+function readUpload(event) {
+  const contentType = (headerValue(event.headers, 'content-type') || '')
+    .split(';')[0]
+    .trim()
+    .toLowerCase();
+  if (!allowedContentTypes.includes(contentType)) {
+    throw requestError(400, 'VALIDATION_FAILED', 'contentType must be one of: image/jpeg, image/png.');
+  }
+  const raw = typeof event.body === 'string' ? event.body : '';
+  const bytes = event.isBase64Encoded ? Buffer.from(raw, 'base64') : Buffer.from(raw, 'binary');
+  const limit = maxImageBytes();
+  if (bytes.length < 1 || bytes.length > limit) {
+    throw requestError(400, 'VALIDATION_FAILED', `sizeBytes must be an integer between 1 and ${limit}.`);
+  }
+  return { contentType, bytes };
+}
+
 function httpError(event, statusCode, code, message, headers = {}) {
   const requestId = headerValue(headers, 'x-request-id') ||
     headerValue(event.headers, 'x-request-id') || event.requestContext?.requestId;
@@ -255,8 +315,20 @@ async function handleHttp(event, context) {
   };
   const state = { operations: [], sticky: undefined, analysis: undefined };
   const headCache = new Map();
+  const isUpload = uploadRoute.test(routeKey || '');
+  let upload = null;
   let packet;
   try {
+    if (isUpload) {
+      upload = readUpload(event);
+      http.body = undefined;
+      http.isBase64Encoded = false;
+      let headers = withoutHeader(http.headers, 'content-length');
+      headers = setHeader(headers, 'content-type', upload.contentType);
+      headers = setHeader(headers, 'x-upload-content-type', upload.contentType);
+      headers = setHeader(headers, 'x-upload-size-bytes', String(upload.bytes.length));
+      http.headers = headers;
+    }
     for (let step = 0; step < 8; step += 1) {
       const payload = { operation: 'image.http', http };
       if (state.operations.length > 0) payload.operations = state.operations;
@@ -270,7 +342,7 @@ async function handleHttp(event, context) {
         if (state.operations.some((operation) => operationSignature(operation) === signature)) {
           throw new Error('Image operation handoff did not advance.');
         }
-        const result = await performOperation(packet.operation, headCache);
+        const result = await performOperation(packet.operation, headCache, upload);
         state.operations.push({ name: packet.operation.name, input: packet.operation.input, ...result });
         continue;
       }

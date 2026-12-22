@@ -1,5 +1,6 @@
 const express = require('express');
 const { requireAuth, optionalAuth, requireRole } = require('../../middleware/auth');
+const { getConfig } = require('../../lib/config');
 const { notFoundError } = require('../../lib/errors');
 const {
   isUuid,
@@ -13,6 +14,21 @@ const {
 const listings = require('./service');
 
 const router = express.Router();
+
+const uploadBody = express.raw({
+  type: ['image/jpeg', 'image/png'],
+  limit: getConfig().media.maxImageBytes,
+});
+
+function uploadMetadata(req) {
+  const contentType = (req.get('x-upload-content-type') || req.get('content-type') || '')
+    .split(';')[0]
+    .trim()
+    .toLowerCase();
+  const bodyLength = Buffer.isBuffer(req.body) && req.body.length > 0 ? req.body.length : null;
+  const sizeBytes = bodyLength ?? Number(req.get('x-upload-size-bytes'));
+  return { contentType, sizeBytes };
+}
 
 function listingIdParam(req) {
   const id = req.params.id;
@@ -77,6 +93,22 @@ router.post('/listings/:id/archive', requireAuth, async (req, res) => {
   const listing = await listings.archiveListing(req.user, listingId);
   res.json(listing);
 });
+
+router.post(
+  '/listings/:id/images/upload',
+  requireAuth,
+  uploadBody,
+  async (req, res) => {
+    const listingId = listingIdParam(req);
+    const data = validateImageUpload(uploadMetadata(req));
+    const bytes = Buffer.isBuffer(req.body) && req.body.length > 0 ? req.body : undefined;
+    const result = await listings.createImageDirectUpload(req.user, listingId, {
+      ...data,
+      bytes,
+    });
+    res.status(201).json(result);
+  },
+);
 
 router.post('/listings/:id/images', requireAuth, async (req, res) => {
   const listingId = listingIdParam(req);

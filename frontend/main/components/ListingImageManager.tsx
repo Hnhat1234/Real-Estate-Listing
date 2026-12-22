@@ -1,38 +1,11 @@
 "use client";
 
 import { useRef, useState, type ChangeEvent } from "react";
-import { apiRequest } from "@/lib/api";
+import { apiRequest, apiUpload } from "@/lib/api";
 import type { ListingImage } from "@/lib/types";
 
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 const ALLOWED_TYPES = ["image/jpeg", "image/png"];
-
-interface ImageUploadTicket {
-  imageId: string;
-  uploadUrl: string;
-  method: string;
-  headers: Record<string, string>;
-  expiresAt: string;
-}
-
-function putFile(ticket: ImageUploadTicket, file: File): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const request = new XMLHttpRequest();
-    request.open(ticket.method || "PUT", ticket.uploadUrl);
-    for (const [name, value] of Object.entries(ticket.headers ?? {})) {
-      request.setRequestHeader(name, value);
-    }
-    request.onload = () => {
-      if (request.status >= 200 && request.status < 300) {
-        resolve();
-      } else {
-        reject(new Error("Uploading the image to storage failed."));
-      }
-    };
-    request.onerror = () => reject(new Error("Uploading the image to storage failed."));
-    request.send(file);
-  });
-}
 
 function errorMessage(err: unknown): string {
   return err instanceof Error ? err.message : "Image upload failed.";
@@ -68,13 +41,13 @@ export function ListingImageManager({
 
     setUploading(true);
     try {
-      const ticket = await apiRequest<ImageUploadTicket>(`/listings/${listingId}/images`, {
-        method: "POST",
-        body: { contentType: file.type, sizeBytes: file.size },
-      });
-      await putFile(ticket, file);
+      const upload = await apiUpload<{ imageId: string }>(
+        `/listings/${listingId}/images/upload`,
+        file,
+        file.type,
+      );
       const image = await apiRequest<ListingImage>(
-        `/listings/${listingId}/images/${ticket.imageId}/complete`,
+        `/listings/${listingId}/images/${upload.imageId}/complete`,
         { method: "POST" },
       );
       setImages((current) =>
