@@ -13,10 +13,12 @@ function NewListingContent() {
   const router = useRouter();
 
   return (
-    <div className="mx-auto flex max-w-2xl flex-col gap-6 px-6 py-12">
-      <div className="flex items-center justify-between gap-4">
-        <h1 className="text-2xl font-semibold">New listing</h1>
-        <Link href="/dashboard" className="text-sm hover:underline">
+    <div className="mx-auto flex w-full max-w-2xl flex-col gap-7 px-5 py-10 sm:px-8 sm:py-14">
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <h1 className="font-display text-3xl leading-tight text-ink sm:text-4xl">
+          New listing
+        </h1>
+        <Link href="/dashboard" className="text-sm text-ink-soft transition-colors hover:text-ink">
           Back to dashboard
         </Link>
       </div>

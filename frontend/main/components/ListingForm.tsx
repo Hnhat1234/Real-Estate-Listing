@@ -2,12 +2,10 @@
 
 import { useState, type FormEvent } from "react";
 import { ApiError } from "@/lib/api";
+import { alertErrorClass, buttonPrimary, inputClass, labelClass } from "@/lib/ui";
 import type { ListingDetail, ListingInput } from "@/lib/types";
 
 const PROPERTY_TYPES = ["apartment", "house", "land", "office"];
-const labelClass = "text-sm font-medium";
-const inputClass =
-  "rounded-md border border-zinc-300 px-3 py-2 text-sm dark:border-zinc-700 dark:bg-zinc-950";
 
 interface ListingFormProps {
   initial?: ListingDetail;
@@ -80,244 +78,259 @@ export function ListingForm({ initial, submitLabel, pendingLabel, onSubmit }: Li
   }
 
   return (
-    <form onSubmit={handleSubmit} className="flex flex-col gap-4">
-      <div className="flex flex-col gap-1">
-        <label htmlFor="title" className={labelClass}>
-          Title
-        </label>
-        <input
-          id="title"
-          required
-          minLength={5}
-          maxLength={200}
-          value={title}
-          onChange={(event) => setTitle(event.target.value)}
-          className={inputClass}
-        />
+    <form onSubmit={handleSubmit} className="flex flex-col gap-8">
+      <fieldset className="min-w-0 border-0 p-0">
+        <legend className="mb-4 text-base font-semibold text-ink">Property details</legend>
+        <div className="flex flex-col gap-4">
+          <div className="flex flex-col gap-1.5">
+            <label htmlFor="title" className={labelClass}>
+              Title
+            </label>
+            <input
+              id="title"
+              required
+              minLength={5}
+              maxLength={200}
+              value={title}
+              onChange={(event) => setTitle(event.target.value)}
+              className={inputClass}
+            />
+          </div>
+
+          <div className="flex flex-col gap-1.5">
+            <label htmlFor="description" className={labelClass}>
+              Description
+            </label>
+            <textarea
+              id="description"
+              rows={4}
+              maxLength={5000}
+              value={description}
+              onChange={(event) => setDescription(event.target.value)}
+              className={inputClass}
+            />
+          </div>
+
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+            <div className="flex flex-col gap-1.5">
+              <label htmlFor="propertyType" className={labelClass}>
+                Property type
+              </label>
+              <select
+                id="propertyType"
+                value={propertyType}
+                onChange={(event) => setPropertyType(event.target.value)}
+                className={inputClass}
+              >
+                {PROPERTY_TYPES.map((type) => (
+                  <option key={type} value={type}>
+                    {type}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="flex flex-col gap-1.5">
+              <label htmlFor="priceAmount" className={labelClass}>
+                Price
+              </label>
+              <input
+                id="priceAmount"
+                type="number"
+                min="0.01"
+                step="any"
+                required
+                value={priceAmount}
+                onChange={(event) => setPriceAmount(event.target.value)}
+                className={inputClass}
+              />
+            </div>
+            <div className="flex flex-col gap-1.5">
+              <label htmlFor="currency" className={labelClass}>
+                Currency
+              </label>
+              <input
+                id="currency"
+                required
+                maxLength={3}
+                value={currency}
+                onChange={(event) => setCurrency(event.target.value)}
+                className={inputClass}
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+            <div className="flex flex-col gap-1.5">
+              <label htmlFor="bedrooms" className={labelClass}>
+                Bedrooms
+              </label>
+              <input
+                id="bedrooms"
+                type="number"
+                min="0"
+                max="50"
+                step="1"
+                value={bedrooms}
+                onChange={(event) => setBedrooms(event.target.value)}
+                className={inputClass}
+              />
+            </div>
+            <div className="flex flex-col gap-1.5">
+              <label htmlFor="bathrooms" className={labelClass}>
+                Bathrooms
+              </label>
+              <input
+                id="bathrooms"
+                type="number"
+                min="0"
+                max="20"
+                step="any"
+                value={bathrooms}
+                onChange={(event) => setBathrooms(event.target.value)}
+                className={inputClass}
+              />
+            </div>
+            <div className="flex flex-col gap-1.5">
+              <label htmlFor="areaSqm" className={labelClass}>
+                Area (m²)
+              </label>
+              <input
+                id="areaSqm"
+                type="number"
+                min="0.01"
+                step="any"
+                value={areaSqm}
+                onChange={(event) => setAreaSqm(event.target.value)}
+                className={inputClass}
+              />
+            </div>
+          </div>
+        </div>
+      </fieldset>
+
+      <div className="border-t border-line pt-8">
+        <fieldset className="min-w-0 border-0 p-0">
+          <legend className="mb-4 text-base font-semibold text-ink">Address</legend>
+          <div className="flex flex-col gap-4">
+            <div className="flex flex-col gap-1.5">
+              <label htmlFor="line1" className={labelClass}>
+                Address line
+              </label>
+              <input
+                id="line1"
+                value={line1}
+                onChange={(event) => setLine1(event.target.value)}
+                className={inputClass}
+              />
+            </div>
+
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <div className="flex flex-col gap-1.5">
+                <label htmlFor="city" className={labelClass}>
+                  City
+                </label>
+                <input
+                  id="city"
+                  required
+                  value={city}
+                  onChange={(event) => setCity(event.target.value)}
+                  className={inputClass}
+                />
+              </div>
+              <div className="flex flex-col gap-1.5">
+                <label htmlFor="addressState" className={labelClass}>
+                  State / region
+                </label>
+                <input
+                  id="addressState"
+                  value={addressState}
+                  onChange={(event) => setAddressState(event.target.value)}
+                  className={inputClass}
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <div className="flex flex-col gap-1.5">
+                <label htmlFor="postalCode" className={labelClass}>
+                  Postal code
+                </label>
+                <input
+                  id="postalCode"
+                  value={postalCode}
+                  onChange={(event) => setPostalCode(event.target.value)}
+                  className={inputClass}
+                />
+              </div>
+              <div className="flex flex-col gap-1.5">
+                <label htmlFor="country" className={labelClass}>
+                  Country code
+                </label>
+                <input
+                  id="country"
+                  required
+                  maxLength={2}
+                  value={country}
+                  onChange={(event) => setCountry(event.target.value)}
+                  className={inputClass}
+                />
+              </div>
+            </div>
+          </div>
+        </fieldset>
       </div>
 
-      <div className="flex flex-col gap-1">
-        <label htmlFor="description" className={labelClass}>
-          Description
-        </label>
-        <textarea
-          id="description"
-          rows={3}
-          maxLength={5000}
-          value={description}
-          onChange={(event) => setDescription(event.target.value)}
-          className={inputClass}
-        />
-      </div>
-
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-        <div className="flex flex-col gap-1">
-          <label htmlFor="propertyType" className={labelClass}>
-            Property type
-          </label>
-          <select
-            id="propertyType"
-            value={propertyType}
-            onChange={(event) => setPropertyType(event.target.value)}
-            className={inputClass}
-          >
-            {PROPERTY_TYPES.map((type) => (
-              <option key={type} value={type}>
-                {type}
-              </option>
-            ))}
-          </select>
-        </div>
-        <div className="flex flex-col gap-1">
-          <label htmlFor="priceAmount" className={labelClass}>
-            Price
-          </label>
-          <input
-            id="priceAmount"
-            type="number"
-            min="0.01"
-            step="any"
-            required
-            value={priceAmount}
-            onChange={(event) => setPriceAmount(event.target.value)}
-            className={inputClass}
-          />
-        </div>
-        <div className="flex flex-col gap-1">
-          <label htmlFor="currency" className={labelClass}>
-            Currency
-          </label>
-          <input
-            id="currency"
-            required
-            maxLength={3}
-            value={currency}
-            onChange={(event) => setCurrency(event.target.value)}
-            className={inputClass}
-          />
-        </div>
-      </div>
-
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-        <div className="flex flex-col gap-1">
-          <label htmlFor="bedrooms" className={labelClass}>
-            Bedrooms
-          </label>
-          <input
-            id="bedrooms"
-            type="number"
-            min="0"
-            max="50"
-            step="1"
-            value={bedrooms}
-            onChange={(event) => setBedrooms(event.target.value)}
-            className={inputClass}
-          />
-        </div>
-        <div className="flex flex-col gap-1">
-          <label htmlFor="bathrooms" className={labelClass}>
-            Bathrooms
-          </label>
-          <input
-            id="bathrooms"
-            type="number"
-            min="0"
-            max="20"
-            step="any"
-            value={bathrooms}
-            onChange={(event) => setBathrooms(event.target.value)}
-            className={inputClass}
-          />
-        </div>
-        <div className="flex flex-col gap-1">
-          <label htmlFor="areaSqm" className={labelClass}>
-            Area (m²)
-          </label>
-          <input
-            id="areaSqm"
-            type="number"
-            min="0.01"
-            step="any"
-            value={areaSqm}
-            onChange={(event) => setAreaSqm(event.target.value)}
-            className={inputClass}
-          />
-        </div>
-      </div>
-
-      <div className="flex flex-col gap-1">
-        <label htmlFor="line1" className={labelClass}>
-          Address line
-        </label>
-        <input
-          id="line1"
-          value={line1}
-          onChange={(event) => setLine1(event.target.value)}
-          className={inputClass}
-        />
-      </div>
-
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-        <div className="flex flex-col gap-1">
-          <label htmlFor="city" className={labelClass}>
-            City
-          </label>
-          <input
-            id="city"
-            required
-            value={city}
-            onChange={(event) => setCity(event.target.value)}
-            className={inputClass}
-          />
-        </div>
-        <div className="flex flex-col gap-1">
-          <label htmlFor="addressState" className={labelClass}>
-            State / region
-          </label>
-          <input
-            id="addressState"
-            value={addressState}
-            onChange={(event) => setAddressState(event.target.value)}
-            className={inputClass}
-          />
-        </div>
-      </div>
-
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-        <div className="flex flex-col gap-1">
-          <label htmlFor="postalCode" className={labelClass}>
-            Postal code
-          </label>
-          <input
-            id="postalCode"
-            value={postalCode}
-            onChange={(event) => setPostalCode(event.target.value)}
-            className={inputClass}
-          />
-        </div>
-        <div className="flex flex-col gap-1">
-          <label htmlFor="country" className={labelClass}>
-            Country code
-          </label>
-          <input
-            id="country"
-            required
-            maxLength={2}
-            value={country}
-            onChange={(event) => setCountry(event.target.value)}
-            className={inputClass}
-          />
-        </div>
-      </div>
-
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-        <div className="flex flex-col gap-1">
-          <label htmlFor="lat" className={labelClass}>
-            Latitude
-          </label>
-          <input
-            id="lat"
-            type="number"
-            step="any"
-            min="-90"
-            max="90"
-            required
-            value={lat}
-            onChange={(event) => setLat(event.target.value)}
-            className={inputClass}
-          />
-        </div>
-        <div className="flex flex-col gap-1">
-          <label htmlFor="lng" className={labelClass}>
-            Longitude
-          </label>
-          <input
-            id="lng"
-            type="number"
-            step="any"
-            min="-180"
-            max="180"
-            required
-            value={lng}
-            onChange={(event) => setLng(event.target.value)}
-            className={inputClass}
-          />
-        </div>
+      <div className="border-t border-line pt-8">
+        <fieldset className="min-w-0 border-0 p-0">
+          <legend className="mb-4 text-base font-semibold text-ink">Coordinates</legend>
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div className="flex flex-col gap-1.5">
+              <label htmlFor="lat" className={labelClass}>
+                Latitude
+              </label>
+              <input
+                id="lat"
+                type="number"
+                step="any"
+                min="-90"
+                max="90"
+                required
+                value={lat}
+                onChange={(event) => setLat(event.target.value)}
+                className={inputClass}
+              />
+            </div>
+            <div className="flex flex-col gap-1.5">
+              <label htmlFor="lng" className={labelClass}>
+                Longitude
+              </label>
+              <input
+                id="lng"
+                type="number"
+                step="any"
+                min="-180"
+                max="180"
+                required
+                value={lng}
+                onChange={(event) => setLng(event.target.value)}
+                className={inputClass}
+              />
+            </div>
+          </div>
+        </fieldset>
       </div>
 
       {error && (
-        <p role="alert" className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700 dark:bg-red-950 dark:text-red-300">
+        <p role="alert" className={alertErrorClass}>
           {error}
         </p>
       )}
 
-      <button
-        type="submit"
-        disabled={submitting}
-        className="rounded-md bg-zinc-900 px-4 py-2 text-sm font-medium text-white hover:bg-zinc-700 disabled:opacity-60 dark:bg-white dark:text-black dark:hover:bg-zinc-200"
-      >
-        {submitting ? pendingLabel : submitLabel}
-      </button>
+      <div>
+        <button type="submit" disabled={submitting} className={buttonPrimary}>
+          {submitting ? pendingLabel : submitLabel}
+        </button>
+      </div>
     </form>
   );
 }

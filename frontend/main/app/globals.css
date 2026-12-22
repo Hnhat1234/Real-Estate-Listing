@@ -3,24 +3,87 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
+  --canvas: #ffffff;
+  --surface: #ffffff;
+  --wash: #f1f4f2;
+  --ink: #12201b;
+  --ink-soft: #4f6259;
+  --line: #d8e1dc;
+  --line-strong: #aebdb5;
+  --accent: #17614f;
+  --accent-hover: #0f4c3d;
+  --accent-contrast: #ffffff;
+  --accent-soft: #e5f1ec;
+  --accent-soft-ink: #124a3c;
+  --danger: #b3261e;
+  --danger-soft: #fbeceb;
+  --warn: #8a5a00;
+  --warn-soft: #fbf1dc;
+  --focus: #17614f;
 }
 
 .dark {
-  --background: #0a0a0a;
-  --foreground: #ededed;
+  --canvas: #0d1512;
+  --surface: #111b17;
+  --wash: #17231e;
+  --ink: #e6eee9;
+  --ink-soft: #a4b3ab;
+  --line: #23332c;
+  --line-strong: #3a4f45;
+  --accent: #86d3bb;
+  --accent-hover: #a8e3d0;
+  --accent-contrast: #08201a;
+  --accent-soft: #163b30;
+  --accent-soft-ink: #b9ecd9;
+  --danger: #f0a39c;
+  --danger-soft: #3a1e1b;
+  --warn: #e3b569;
+  --warn-soft: #362b15;
+  --focus: #86d3bb;
 }
 
 @theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+  --color-canvas: var(--canvas);
+  --color-surface: var(--surface);
+  --color-wash: var(--wash);
+  --color-ink: var(--ink);
+  --color-ink-soft: var(--ink-soft);
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
+  --color-accent: var(--accent);
+  --color-accent-hover: var(--accent-hover);
+  --color-accent-contrast: var(--accent-contrast);
+  --color-accent-soft: var(--accent-soft);
+  --color-accent-soft-ink: var(--accent-soft-ink);
+  --color-danger: var(--danger);
+  --color-danger-soft: var(--danger-soft);
+  --color-warn: var(--warn);
+  --color-warn-soft: var(--warn-soft);
+  --font-sans: var(--font-instrument-sans), ui-sans-serif, system-ui, sans-serif;
+  --font-display: var(--font-instrument-serif), ui-serif, Georgia, serif;
 }
 
-body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+@layer base {
+  html {
+    color-scheme: light;
+  }
+
+  html.dark {
+    color-scheme: dark;
+  }
+
+  body {
+    background: var(--canvas);
+    color: var(--ink);
+  }
+
+  ::selection {
+    background: var(--accent-soft);
+    color: var(--accent-soft-ink);
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--focus);
+    outline-offset: 2px;
+  }
 }

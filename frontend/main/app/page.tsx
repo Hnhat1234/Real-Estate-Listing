@@ -2,16 +2,20 @@
 
 import { useEffect, useState, type FormEvent } from "react";
 import { ListingCard } from "@/components/ListingCard";
+import { ListingSkeletonGrid } from "@/components/ListingSkeletonGrid";
 import { ApiError, apiRequest } from "@/lib/api";
 import type { ListingSummary, Page } from "@/lib/types";
+import {
+  alertErrorClass,
+  buttonGhost,
+  buttonGhostSmall,
+  buttonPrimary,
+  hintClass,
+  inputClass,
+  labelClass,
+} from "@/lib/ui";
 
 const PAGE_SIZE = 10;
-const labelClass = "text-sm font-medium";
-const smallLabelClass = "text-xs text-zinc-500 dark:text-zinc-400";
-const inputClass =
-  "w-full rounded-md border border-zinc-300 px-3 py-2 text-sm dark:border-zinc-700 dark:bg-zinc-950";
-const optionCardClass =
-  "flex flex-col gap-2 rounded-md border border-zinc-200 p-3 dark:border-zinc-800";
 
 interface Filters {
   propertyType: string;
@@ -49,6 +53,7 @@ export default function Home() {
   const [page, setPage] = useState(1);
   const [pageCursors, setPageCursors] = useState<(string | null)[]>([null]);
   const [result, setResult] = useState<ListingsResult | null>(null);
+  const [reloadVersion, setReloadVersion] = useState(0);
 
   const cursor = pageCursors[page - 1] ?? null;
   const params = new URLSearchParams();
@@ -97,13 +102,16 @@ export default function Home() {
     return () => {
       cancelled = true;
     };
-  }, [requestKey]);
+  }, [requestKey, reloadVersion]);
 
   const currentResult = result?.key === requestKey ? result : null;
   const loading = currentResult === null;
   const listings = currentResult?.data ?? null;
   const nextCursor = currentResult?.nextCursor ?? null;
   const error = currentResult?.error ?? null;
+
+  const hasActiveFilters = Object.values(filters).some((value) => value.trim() !== "");
+  const hasSearch = search.trim() !== "";
 
   function updateDraft<K extends keyof Filters>(field: K, value: string) {
     setDraftFilters((current) => ({ ...current, [field]: value }));
@@ -133,6 +141,18 @@ export default function Home() {
     setPageCursors([null]);
   }
 
+  function clearSearch() {
+    setSearchInput("");
+    setSearch("");
+    setPage(1);
+    setPageCursors([null]);
+  }
+
+  function retry() {
+    setResult(null);
+    setReloadVersion((current) => current + 1);
+  }
+
   function goToNextPage() {
     if (!nextCursor) return;
     setPageCursors((current) => {
@@ -144,11 +164,10 @@ export default function Home() {
   }
 
   return (
-    <div className="mx-auto flex max-w-5xl flex-col gap-6 px-6 py-12">
-      <h1 className="text-2xl font-semibold">Listings</h1>
-
-      <div className="flex flex-col gap-4 rounded-lg border border-zinc-200 p-4 dark:border-zinc-800">
-        <div className="flex flex-col gap-1">
+    <div className="mx-auto flex w-full max-w-6xl flex-col gap-8 px-5 py-10 sm:px-8 sm:py-14">
+      <header className="flex flex-col gap-5">
+        <h1 className="font-display text-4xl leading-none text-ink sm:text-5xl">Listings</h1>
+        <div className="flex flex-col gap-1.5">
           <label htmlFor="search" className={labelClass}>
             Search
           </label>
@@ -162,29 +181,31 @@ export default function Home() {
             className={inputClass}
           />
         </div>
+      </header>
 
-        <div className="rounded-md border border-zinc-200 dark:border-zinc-800">
-          <button
-            type="button"
-            onClick={() => setFiltersOpen((current) => !current)}
-            aria-expanded={filtersOpen}
-            aria-controls="filter-options"
-            className="flex w-full items-center justify-between px-4 py-3 text-sm font-medium hover:bg-zinc-50 dark:hover:bg-zinc-900"
-          >
-            <span>Filters</span>
-            <span className="text-zinc-500 dark:text-zinc-400">
-              {filtersOpen ? "Hide" : "Show"}
-            </span>
-          </button>
-
-          {filtersOpen && (
-            <form
-              id="filter-options"
-              onSubmit={applyFilters}
-              className="flex flex-col gap-4 border-t border-zinc-200 p-4 dark:border-zinc-800"
+      <div className="grid items-start gap-8 lg:grid-cols-[264px_minmax(0,1fr)]">
+        <aside className="lg:sticky lg:top-24">
+          <div className="rounded-lg border border-line bg-surface">
+            <button
+              type="button"
+              onClick={() => setFiltersOpen((current) => !current)}
+              aria-expanded={filtersOpen}
+              aria-controls="filter-options"
+              className="flex w-full items-center justify-between gap-3 rounded-lg px-4 py-3 text-sm font-medium text-ink transition-colors hover:bg-wash"
             >
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-                <div className={optionCardClass}>
+              <span>Filters</span>
+              <span className="text-xs font-normal text-ink-soft">
+                {filtersOpen ? "Hide" : "Show"}
+              </span>
+            </button>
+
+            {filtersOpen && (
+              <form
+                id="filter-options"
+                onSubmit={applyFilters}
+                className="flex flex-col gap-5 border-t border-line p-4"
+              >
+                <div className="flex flex-col gap-1.5">
                   <label htmlFor="propertyType" className={labelClass}>
                     Property type
                   </label>
@@ -202,7 +223,7 @@ export default function Home() {
                   </select>
                 </div>
 
-                <div className={optionCardClass}>
+                <div className="flex flex-col gap-1.5">
                   <label htmlFor="currency" className={labelClass}>
                     Currency
                   </label>
@@ -219,11 +240,11 @@ export default function Home() {
                   </select>
                 </div>
 
-                <div className={optionCardClass}>
+                <div className="flex flex-col gap-1.5">
                   <span className={labelClass}>Price</span>
                   <div className="grid grid-cols-2 gap-2">
                     <div className="flex flex-col gap-1">
-                      <label htmlFor="minPrice" className={smallLabelClass}>
+                      <label htmlFor="minPrice" className={hintClass}>
                         Min
                       </label>
                       <input
@@ -237,7 +258,7 @@ export default function Home() {
                       />
                     </div>
                     <div className="flex flex-col gap-1">
-                      <label htmlFor="maxPrice" className={smallLabelClass}>
+                      <label htmlFor="maxPrice" className={hintClass}>
                         Max
                       </label>
                       <input
@@ -253,11 +274,11 @@ export default function Home() {
                   </div>
                 </div>
 
-                <div className={optionCardClass}>
+                <div className="flex flex-col gap-1.5">
                   <span className={labelClass}>Area (m²)</span>
                   <div className="grid grid-cols-2 gap-2">
                     <div className="flex flex-col gap-1">
-                      <label htmlFor="minArea" className={smallLabelClass}>
+                      <label htmlFor="minArea" className={hintClass}>
                         Min
                       </label>
                       <input
@@ -271,7 +292,7 @@ export default function Home() {
                       />
                     </div>
                     <div className="flex flex-col gap-1">
-                      <label htmlFor="maxArea" className={smallLabelClass}>
+                      <label htmlFor="maxArea" className={hintClass}>
                         Max
                       </label>
                       <input
@@ -286,73 +307,101 @@ export default function Home() {
                     </div>
                   </div>
                 </div>
+
+                {filterError && (
+                  <p role="alert" className={alertErrorClass}>
+                    {filterError}
+                  </p>
+                )}
+
+                <div className="flex flex-col gap-2">
+                  <button type="submit" className={`${buttonPrimary} w-full`}>
+                    Apply Filters
+                  </button>
+                  <button type="button" onClick={clearFilters} className={`${buttonGhost} w-full`}>
+                    Clear Filters
+                  </button>
+                </div>
+              </form>
+            )}
+          </div>
+        </aside>
+
+        <section aria-label="Listings" className="flex min-w-0 flex-col gap-6">
+          {loading ? (
+            <>
+              <p role="status" className="sr-only">
+                Loading listings...
+              </p>
+              <ListingSkeletonGrid className="sm:grid-cols-2" />
+            </>
+          ) : error ? (
+            <div role="alert" className="flex flex-col items-start gap-3 rounded-lg border border-line bg-danger-soft p-5">
+              <p className="text-sm text-danger">{error}</p>
+              <button type="button" onClick={retry} className={buttonGhostSmall}>
+                Try again
+              </button>
+            </div>
+          ) : listings && listings.length > 0 ? (
+            <>
+              <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
+                {listings.map((listing) => (
+                  <ListingCard key={listing.id} listing={listing} />
+                ))}
               </div>
-
-              {filterError && (
-                <p role="alert" className="text-sm text-red-600 dark:text-red-400">
-                  {filterError}
-                </p>
-              )}
-
-              <div className="flex flex-wrap items-center justify-end gap-2">
+              <nav
+                aria-label="Pagination"
+                className="flex items-center justify-center gap-4 border-t border-line pt-6 text-sm"
+              >
                 <button
                   type="button"
-                  onClick={clearFilters}
-                  className="rounded-md border border-zinc-300 px-3 py-2 text-sm hover:bg-zinc-100 dark:border-zinc-700 dark:hover:bg-zinc-900"
+                  onClick={() => setPage((current) => Math.max(1, current - 1))}
+                  disabled={loading || page === 1}
+                  className={buttonGhostSmall}
                 >
-                  Clear Filters
+                  Previous
                 </button>
+                <span className="text-ink-soft">Page {page}</span>
                 <button
-                  type="submit"
-                  className="rounded-md bg-zinc-900 px-3 py-2 text-sm font-medium text-white hover:bg-zinc-700 dark:bg-white dark:text-black dark:hover:bg-zinc-200"
+                  type="button"
+                  onClick={goToNextPage}
+                  disabled={loading || !nextCursor}
+                  className={buttonGhostSmall}
                 >
-                  Apply Filters
+                  Next
                 </button>
-              </div>
-            </form>
+              </nav>
+            </>
+          ) : (
+            <div className="flex flex-col items-start gap-3 rounded-lg border border-dashed border-line-strong bg-surface p-8">
+              {hasActiveFilters ? (
+                <>
+                  <p className="font-display text-2xl text-ink">No listings match these filters</p>
+                  <p className="text-sm text-ink-soft">Widen the range or reset the filters.</p>
+                  <button type="button" onClick={clearFilters} className={buttonGhostSmall}>
+                    Clear Filters
+                  </button>
+                </>
+              ) : hasSearch ? (
+                <>
+                  <p className="font-display text-2xl text-ink">No listings match your search</p>
+                  <p className="text-sm text-ink-soft">Try a different title, address, or city.</p>
+                  <button type="button" onClick={clearSearch} className={buttonGhostSmall}>
+                    Clear search
+                  </button>
+                </>
+              ) : (
+                <>
+                  <p className="font-display text-2xl text-ink">No listings yet</p>
+                  <p className="text-sm text-ink-soft">
+                    Published properties will appear here.
+                  </p>
+                </>
+              )}
+            </div>
           )}
-        </div>
+        </section>
       </div>
-
-      {loading ? (
-        <p className="text-sm text-zinc-500 dark:text-zinc-400">Loading listings...</p>
-      ) : error ? (
-        <p role="alert" className="text-sm text-red-600 dark:text-red-400">
-          {error}
-        </p>
-      ) : listings && listings.length > 0 ? (
-        <>
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            {listings.map((listing) => (
-              <ListingCard key={listing.id} listing={listing} />
-            ))}
-          </div>
-          <nav
-            aria-label="Pagination"
-            className="flex items-center justify-center gap-2 text-sm"
-          >
-            <button
-              type="button"
-              onClick={() => setPage((current) => Math.max(1, current - 1))}
-              disabled={loading || page === 1}
-              className="rounded-md border border-zinc-300 px-3 py-1 hover:bg-zinc-100 disabled:opacity-50 dark:border-zinc-700 dark:hover:bg-zinc-900"
-            >
-              Previous
-            </button>
-            <span className="px-2 py-1 text-zinc-500 dark:text-zinc-400">Page {page}</span>
-            <button
-              type="button"
-              onClick={goToNextPage}
-              disabled={loading || !nextCursor}
-              className="rounded-md border border-zinc-300 px-3 py-1 hover:bg-zinc-100 disabled:opacity-50 dark:border-zinc-700 dark:hover:bg-zinc-900"
-            >
-              Next
-            </button>
-          </nav>
-        </>
-      ) : (
-        <p className="text-sm text-zinc-500 dark:text-zinc-400">No listings found.</p>
-      )}
     </div>
   );
 }

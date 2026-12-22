@@ -5,9 +5,10 @@ import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { useAuth } from "@/lib/auth-context";
 import { useTheme } from "@/lib/theme-context";
+import { buttonGhostSmall } from "@/lib/ui";
 
 const itemClass =
-  "block w-full rounded px-3 py-1.5 text-left hover:bg-zinc-100 dark:hover:bg-zinc-900";
+  "flex w-full items-center rounded-md px-3 py-2 text-left text-sm transition-colors hover:bg-wash";
 
 export function Menu() {
   const { user, logout } = useAuth();
@@ -37,6 +38,7 @@ export function Menu() {
   if (!user) return null;
 
   const canSeeDashboard = user.role === "agent" || user.role === "admin";
+  const accountLabel = user.displayName || user.email;
 
   async function handleLogout() {
     setOpen(false);
@@ -51,16 +53,37 @@ export function Menu() {
         onClick={() => setOpen((current) => !current)}
         aria-haspopup="menu"
         aria-expanded={open}
-        className="rounded-md border border-zinc-300 px-3 py-1 text-sm hover:bg-zinc-100 dark:border-zinc-700 dark:hover:bg-zinc-900"
+        className={`${buttonGhostSmall} gap-2`}
       >
-        Menu
+        <span className="max-w-40 truncate">{accountLabel}</span>
+        <svg
+          viewBox="0 0 16 16"
+          aria-hidden="true"
+          className={`h-3.5 w-3.5 text-ink-soft transition-transform ${
+            open ? "rotate-180" : ""
+          }`}
+        >
+          <path
+            d="M4 6l4 4 4-4"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.5"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </svg>
       </button>
       {open && (
         <div
           role="menu"
-          className="absolute right-0 z-10 mt-2 w-48 rounded-md border border-zinc-200 bg-white p-1 text-sm shadow-md dark:border-zinc-800 dark:bg-zinc-950"
+          className="absolute right-0 z-30 mt-2 w-56 rounded-lg border border-line bg-surface p-1.5 text-sm shadow-lg"
         >
-          <Link href="/profile" role="menuitem" onClick={() => setOpen(false)} className={itemClass}>
+          <Link
+            href="/profile"
+            role="menuitem"
+            onClick={() => setOpen(false)}
+            className={`${itemClass} text-ink`}
+          >
             Profile
           </Link>
           {canSeeDashboard && (
@@ -68,12 +91,17 @@ export function Menu() {
               href="/dashboard"
               role="menuitem"
               onClick={() => setOpen(false)}
-              className={itemClass}
+              className={`${itemClass} text-ink`}
             >
               Dashboard
             </Link>
           )}
-          <Link href="/settings" role="menuitem" onClick={() => setOpen(false)} className={itemClass}>
+          <Link
+            href="/settings"
+            role="menuitem"
+            onClick={() => setOpen(false)}
+            className={`${itemClass} text-ink`}
+          >
             Settings
           </Link>
           <button
@@ -83,11 +111,17 @@ export function Menu() {
               toggleTheme();
               setOpen(false);
             }}
-            className={itemClass}
+            className={`${itemClass} text-ink`}
           >
-            Theme: {theme === "dark" ? "Dark" : "Light"}
+            Switch to {theme === "dark" ? "light" : "dark"} theme
           </button>
-          <button type="button" role="menuitem" onClick={handleLogout} className={itemClass}>
+          <div role="separator" className="my-1.5 border-t border-line" />
+          <button
+            type="button"
+            role="menuitem"
+            onClick={handleLogout}
+            className={`${itemClass} text-danger hover:bg-danger-soft`}
+          >
             Logout
           </button>
         </div>

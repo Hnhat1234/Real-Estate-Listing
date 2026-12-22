@@ -20,7 +20,11 @@ export function RequireAuth({ children }: { children: ReactNode }) {
   }, [status, router]);
 
   if (status === "loading") {
-    return <p className="p-8 text-sm text-zinc-500 dark:text-zinc-400">Checking session...</p>;
+    return (
+      <p className="p-8 text-sm text-ink-soft" role="status">
+        Checking session...
+      </p>
+    );
   }
   if (!user) return null;
   return <>{children}</>;
@@ -39,7 +43,11 @@ export function RequireRole({ roles, children }: { roles: UserRole[]; children: 
   }, [status, user, roles, router]);
 
   if (status === "loading") {
-    return <p className="p-8 text-sm text-zinc-500 dark:text-zinc-400">Checking session...</p>;
+    return (
+      <p className="p-8 text-sm text-ink-soft" role="status">
+        Checking session...
+      </p>
+    );
   }
   if (!user) return null;
   if (!roles.includes(user.role)) return null;

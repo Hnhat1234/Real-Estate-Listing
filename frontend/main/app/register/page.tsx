@@ -6,6 +6,13 @@ import { useState, type FormEvent } from "react";
 import { ApiError } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
 import { validateDisplayName, validateEmail, validateNewPassword } from "@/lib/validation";
+import {
+  alertErrorClass,
+  buttonPrimary,
+  hintClass,
+  inputClass,
+  labelClass,
+} from "@/lib/ui";
 
 interface FieldErrors {
   displayName?: string;
@@ -63,12 +70,14 @@ export default function RegisterPage() {
   }
 
   return (
-    <div className="mx-auto flex max-w-md flex-col gap-6 px-6 py-12">
-      <h1 className="text-2xl font-semibold">Create an account</h1>
+    <div className="mx-auto flex w-full max-w-md flex-col gap-7 px-5 py-12 sm:py-16">
+      <h1 className="font-display text-3xl leading-tight text-ink sm:text-4xl">
+        Create an account
+      </h1>
 
-      <form onSubmit={handleSubmit} noValidate className="flex flex-col gap-4">
-        <div className="flex flex-col gap-1">
-          <label htmlFor="displayName" className="text-sm font-medium">
+      <form onSubmit={handleSubmit} noValidate className="flex flex-col gap-5">
+        <div className="flex flex-col gap-1.5">
+          <label htmlFor="displayName" className={labelClass}>
             Display name
           </label>
           <input
@@ -79,17 +88,17 @@ export default function RegisterPage() {
             onChange={(event) => setDisplayName(event.target.value)}
             aria-invalid={Boolean(errors.displayName)}
             aria-describedby={errors.displayName ? "displayName-error" : undefined}
-            className="rounded-md border border-zinc-300 px-3 py-2 text-sm dark:border-zinc-700 dark:bg-zinc-950"
+            className={inputClass}
           />
           {errors.displayName && (
-            <p id="displayName-error" className="text-sm text-red-600 dark:text-red-400">
+            <p id="displayName-error" className="text-sm text-danger">
               {errors.displayName}
             </p>
           )}
         </div>
 
-        <div className="flex flex-col gap-1">
-          <label htmlFor="email" className="text-sm font-medium">
+        <div className="flex flex-col gap-1.5">
+          <label htmlFor="email" className={labelClass}>
             Email
           </label>
           <input
@@ -100,17 +109,17 @@ export default function RegisterPage() {
             onChange={(event) => setEmail(event.target.value)}
             aria-invalid={Boolean(errors.email)}
             aria-describedby={errors.email ? "email-error" : undefined}
-            className="rounded-md border border-zinc-300 px-3 py-2 text-sm dark:border-zinc-700 dark:bg-zinc-950"
+            className={inputClass}
           />
           {errors.email && (
-            <p id="email-error" className="text-sm text-red-600 dark:text-red-400">
+            <p id="email-error" className="text-sm text-danger">
               {errors.email}
             </p>
           )}
         </div>
 
-        <div className="flex flex-col gap-1">
-          <label htmlFor="password" className="text-sm font-medium">
+        <div className="flex flex-col gap-1.5">
+          <label htmlFor="password" className={labelClass}>
             Password
           </label>
           <input
@@ -121,36 +130,32 @@ export default function RegisterPage() {
             onChange={(event) => setPassword(event.target.value)}
             aria-invalid={Boolean(errors.password)}
             aria-describedby={errors.password ? "password-error" : "password-hint"}
-            className="rounded-md border border-zinc-300 px-3 py-2 text-sm dark:border-zinc-700 dark:bg-zinc-950"
+            className={inputClass}
           />
-          <p id="password-hint" className="text-xs text-zinc-500 dark:text-zinc-400">
+          <p id="password-hint" className={hintClass}>
             At least 12 characters.
           </p>
           {errors.password && (
-            <p id="password-error" className="text-sm text-red-600 dark:text-red-400">
+            <p id="password-error" className="text-sm text-danger">
               {errors.password}
             </p>
           )}
         </div>
 
         {formError && (
-          <p role="alert" className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700 dark:bg-red-950 dark:text-red-300">
+          <p role="alert" className={alertErrorClass}>
             {formError}
           </p>
         )}
 
-        <button
-          type="submit"
-          disabled={submitting}
-          className="rounded-md bg-zinc-900 px-4 py-2 text-sm font-medium text-white hover:bg-zinc-700 disabled:opacity-60 dark:bg-white dark:text-black dark:hover:bg-zinc-200"
-        >
+        <button type="submit" disabled={submitting} className={`${buttonPrimary} w-full`}>
           {submitting ? "Creating account..." : "Register"}
         </button>
       </form>
 
-      <p className="text-sm">
+      <p className="text-sm text-ink-soft">
         Already have an account?{" "}
-        <Link href="/login" className="hover:underline">
+        <Link href="/login" className="text-accent underline-offset-4 hover:underline">
           Login
         </Link>
       </p>
