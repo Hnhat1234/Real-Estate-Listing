@@ -124,6 +124,7 @@ jobs:
           LAMBDA_TIMEOUT: 60
           LAMBDA_ALIAS: ""
           LAMBDA_INCLUDE: "migrate.js src/db src/lib"
+          LAMBDA_ENV_VARS: "ADMIN_PASSWORD"
         run: bash scripts/deploy-lambda.sh
 
       - name: Run database migrations
@@ -135,6 +136,16 @@ jobs:
             /tmp/migrate-out.json
           cat /tmp/migrate-out.json
           jq -e '.ok == true' /tmp/migrate-out.json >/dev/null
+
+      - name: Initialize admin account
+        run: |
+          aws lambda invoke \
+            --function-name "${MIGRATE_LAMBDA_FUNCTION_NAME}" \
+            --payload '{"action":"init-admin"}' \
+            --cli-binary-format raw-in-base64-out \
+            /tmp/init-admin-out.json
+          cat /tmp/init-admin-out.json
+          jq -e '.ok == true' /tmp/init-admin-out.json >/dev/null
 
       - name: Sync API Gateway
         run: bash scripts/api-gateway.sh apply
