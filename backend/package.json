@@ -8,6 +8,7 @@
     "db:init": "node src/db/migrate.js init",
     "db:migrate": "node src/db/migrate.js migrate",
     "db:status": "node src/db/migrate.js status",
+    "db:init-admin": "node src/db/init-admin.js",
     "build": "node scripts/check.js",
     "test": "node --test",
     "test:integration": "node scripts/integration.js"
