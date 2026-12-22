@@ -33,7 +33,7 @@ function getConfig() {
     },
     media: {
       bucket: process.env.MEDIA_BUCKET,
-      region: process.env.AWS_REGION || process.env.AWS_DEFAULT_REGION || 'us-east-1',
+      region: process.env.REGION || 'us-east-1',
       publicBaseUrl: process.env.MEDIA_PUBLIC_BASE_URL || null,
       uploadExpiresSeconds: Number(process.env.MEDIA_UPLOAD_TTL_SECONDS || 300),
       maxImageBytes: Math.min(Number(process.env.MAX_IMAGE_BYTES || 5242880), 5242880),
