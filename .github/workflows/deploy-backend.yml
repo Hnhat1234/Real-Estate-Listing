@@ -34,6 +34,7 @@ env:
   LAMBDA_ALIAS: ${{ vars.LAMBDA_ALIAS }}
   MIGRATE_LAMBDA_FUNCTION_NAME: ${{ vars.MIGRATE_LAMBDA_FUNCTION_NAME || 'real-estate-listing-dev-migrate' }}
   CORS_ALLOW_ORIGIN: ${{ vars.CORS_ALLOW_ORIGIN }}
+  ADMIN_PASSWORD: ${{ secrets.ADMIN_PASSWORD }}
 
 jobs:
   build-and-test:

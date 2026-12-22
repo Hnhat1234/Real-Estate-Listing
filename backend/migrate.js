@@ -1,4 +1,5 @@
 const { runMigrations, getMigrationStatus } = require('./src/db/migrate');
+const { initAdmin } = require('./src/db/init-admin');
 const { closePool } = require('./src/lib/db');
 
 const DEFAULT_ACTION = 'migrate';
@@ -38,6 +39,11 @@ async function handler(event) {
     if (action === 'status') {
       const migrations = await getMigrationStatus();
       return { ok: true, action, migrations };
+    }
+
+    if (action === 'init-admin') {
+      const result = await initAdmin();
+      return { ok: true, action, result };
     }
 
     return { ok: false, error: `Unknown action: ${action}` };

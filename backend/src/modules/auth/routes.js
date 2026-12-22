@@ -33,6 +33,15 @@ function validateEmail(value) {
   return normalized;
 }
 
+function validateLoginName(value) {
+  if (typeof value !== 'string') throw validationError('email must be a string.', { field: 'email' });
+  const normalized = value.trim().toLowerCase();
+  if (normalized.length === 0 || normalized.length > 254) {
+    throw validationError('email must be a non-empty string.', { field: 'email' });
+  }
+  return normalized;
+}
+
 function validateNewPassword(value, field = 'password') {
   const { password } = getConfig();
   if (typeof value !== 'string') throw validationError(`${field} must be a string.`, { field });
@@ -43,6 +52,13 @@ function validateNewPassword(value, field = 'password') {
     );
   }
   return value;
+}
+
+function validateDisplayName(value) {
+  if (typeof value !== 'string' || value.trim().length === 0) {
+    throw validationError('displayName must be a non-empty string.', { field: 'displayName' });
+  }
+  return value.trim();
 }
 
 async function createSession(db, user) {
@@ -141,7 +157,7 @@ router.post('/auth/login', async (req, res) => {
   assertObject(req.body);
   rejectUnknownFields(req.body, ['email', 'password']);
 
-  const email = validateEmail(req.body.email);
+  const email = validateLoginName(req.body.email);
   if (typeof req.body.password !== 'string' || req.body.password.length === 0) {
     throw validationError('password must be a non-empty string.', { field: 'password' });
   }
@@ -415,6 +431,97 @@ router.post('/auth/verify-email', async (req, res) => {
         [row.user_id],
       );
     }
+  });
+
+  res.status(204).end();
+});
+
+router.patch('/me', requireAuth, async (req, res) => {
+  assertObject(req.body);
+  rejectUnknownFields(req.body, ['displayName', 'email']);
+  if (Object.keys(req.body).length === 0) {
+    throw validationError('Provide displayName or email to update.');
+  }
+
+  const displayName = req.body.displayName === undefined
+    ? undefined
+    : validateDisplayName(req.body.displayName);
+  const email = req.body.email === undefined ? undefined : validateEmail(req.body.email);
+  const emailChanged = email !== undefined && email !== req.user.email;
+
+  const sets = [];
+  const params = [];
+  const add = (value) => {
+    params.push(value);
+    return `$${params.length}`;
+  };
+  if (displayName !== undefined) sets.push(`display_name = ${add(displayName)}`);
+  if (emailChanged) {
+    sets.push(`email = ${add(email)}`);
+    sets.push('email_verified_at = NULL');
+  }
+  if (sets.length === 0) {
+    res.json(serializeUser(req.user));
+    return;
+  }
+  sets.push('updated_at = now()');
+  const idParam = add(req.user.id);
+
+  let outcome;
+  try {
+    outcome = await withTransaction(async (client) => {
+      const { rows } = await client.query(
+        `UPDATE users SET ${sets.join(', ')} WHERE id = ${idParam} RETURNING ${USER_RETURNING}`,
+        params,
+      );
+      const verificationToken = emailChanged
+        ? await createOneTimeToken(client, req.user.id, 'email_verification', 24 * 60 * 60 * 1000)
+        : null;
+      return { user: rows[0], verificationToken };
+    });
+  } catch (err) {
+    if (err && err.code === '23505') {
+      throw new AppError('EMAIL_ALREADY_REGISTERED', 409, 'Email is already registered.');
+    }
+    throw err;
+  }
+
+  if (outcome.verificationToken) {
+    logDevToken(req, 'email_verification', outcome.verificationToken, { userId: req.user.id });
+  }
+  res.json(serializeUser(outcome.user));
+});
+
+router.patch('/me/password', requireAuth, async (req, res) => {
+  assertObject(req.body);
+  rejectUnknownFields(req.body, ['currentPassword', 'newPassword']);
+  if (typeof req.body.currentPassword !== 'string' || req.body.currentPassword.length === 0) {
+    throw validationError('currentPassword must be a non-empty string.', { field: 'currentPassword' });
+  }
+  const newPassword = validateNewPassword(req.body.newPassword, 'newPassword');
+  if (newPassword === req.user.email || newPassword === req.user.display_name) {
+    throw validationError('Password must not equal your email or display name.', { field: 'newPassword' });
+  }
+
+  const valid = await verifyPassword(req.body.currentPassword, req.user.password_hash);
+  if (!valid) {
+    throw new AppError('INVALID_CREDENTIALS', 401, 'Current password is incorrect.');
+  }
+  const passwordHash = await hashPassword(newPassword);
+
+  await withTransaction(async (client) => {
+    await client.query(
+      `UPDATE users
+       SET password_hash = $1, token_version = token_version + 1,
+           failed_login_count = 0, locked_until = NULL, updated_at = now()
+       WHERE id = $2`,
+      [passwordHash, req.user.id],
+    );
+    await client.query(
+      `UPDATE refresh_tokens SET revoked_at = now()
+       WHERE user_id = $1 AND revoked_at IS NULL`,
+      [req.user.id],
+    );
   });
 
   res.status(204).end();
