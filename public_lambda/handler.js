@@ -9,7 +9,7 @@ const {
 const { getSignedUrl } = require('@aws-sdk/s3-request-presigner');
 const { analyzeImage } = require('./rekognition');
 
-const region = process.env.AWS_REGION || process.env.AWS_DEFAULT_REGION || 'us-east-1';
+const region = process.env.REGION || process.env.AWS_DEFAULT_REGION || 'us-east-1';
 const lambda = new LambdaClient({ region });
 const s3 = new S3Client({ region });
 
