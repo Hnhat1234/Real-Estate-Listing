@@ -10,13 +10,16 @@ interface ListingCardProps {
 }
 
 export function ListingCard({ listing, actions }: ListingCardProps) {
+  const specs = [
+    { label: "Beds", value: listing.bedrooms != null ? String(listing.bedrooms) : "—" },
+    { label: "Baths", value: listing.bathrooms != null ? String(listing.bathrooms) : "—" },
+    { label: "Area", value: listing.areaSqm != null ? `${listing.areaSqm} m²` : "—" },
+  ];
+
   return (
-    <article className="flex flex-col overflow-hidden rounded-lg border border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-950">
-      <Link
-        href={`/listings/view?id=${listing.id}`}
-        className="group flex flex-1 flex-col"
-      >
-        <div className="flex aspect-[4/3] items-center justify-center bg-zinc-100 text-sm text-zinc-500 dark:bg-zinc-900 dark:text-zinc-400">
+    <article className="group flex flex-col overflow-hidden rounded-lg border border-line bg-surface transition-colors hover:border-line-strong">
+      <Link href={`/listings/view?id=${listing.id}`} className="flex flex-1 flex-col">
+        <div className="relative aspect-[4/3] overflow-hidden border-b border-line bg-wash">
           {listing.coverImageUrl ? (
             <img
               src={listing.coverImageUrl}
@@ -25,22 +28,36 @@ export function ListingCard({ listing, actions }: ListingCardProps) {
               className="h-full w-full object-cover"
             />
           ) : (
-            "No image"
+            <div className="flex h-full w-full items-center justify-center text-sm text-ink-soft">
+              No image
+            </div>
           )}
-        </div>
-        <div className="flex flex-1 flex-col gap-2 p-4 text-sm">
-          <div className="flex items-start justify-between gap-2">
-            <p className="font-medium group-hover:underline">{listing.title}</p>
+          <span className="absolute left-3 top-3">
             <ListingStatusBadge status={listing.status} />
+          </span>
+        </div>
+        <div className="flex flex-1 flex-col gap-3 p-4">
+          <div className="flex flex-col gap-1">
+            <h2 className="font-display text-xl leading-snug text-ink underline-offset-4 group-hover:underline">
+              {listing.title}
+            </h2>
+            <p className="text-sm text-ink-soft">{formatAddress(listing.address)}</p>
           </div>
-          <p className="text-zinc-500 dark:text-zinc-400">{formatAddress(listing.address)}</p>
-          <p className="font-medium">{formatPrice(listing.priceAmount, listing.currency)}</p>
+          <p className="mt-auto font-display text-xl leading-none text-ink">
+            {formatPrice(listing.priceAmount, listing.currency)}
+          </p>
+          <dl className="grid grid-cols-3 border-t border-line pt-3 text-sm">
+            {specs.map((spec, index) => (
+              <div key={spec.label} className={index > 0 ? "border-l border-line pl-3" : ""}>
+                <dt className="text-[11px] text-ink-soft">{spec.label}</dt>
+                <dd className="mt-0.5 font-medium tabular-nums text-ink">{spec.value}</dd>
+              </div>
+            ))}
+          </dl>
         </div>
       </Link>
       {actions && (
-        <div className="flex flex-wrap gap-2 border-t border-zinc-200 p-3 dark:border-zinc-800">
-          {actions}
-        </div>
+        <div className="flex flex-wrap gap-2 border-t border-line p-3">{actions}</div>
       )}
     </article>
   );

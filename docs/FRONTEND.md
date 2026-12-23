@@ -112,8 +112,11 @@ frontend/
 
 ## Styling and UI
 
-- Tailwind CSS with design tokens in `globals.css` (color, spacing, radius, typography).
-- Headless primitives (Radix) for dialog, select, and toast to keep accessibility correct without a heavy UI kit *(assumption)*.
+- Tailwind CSS v4 with design tokens in `globals.css`: white canvas, deep green-black ink, verdigris accent, light/dark variable sets under `.dark`, and `Instrument Sans` body + `Instrument Serif` display type.
+- Components use plain utility classes against the semantic tokens (`bg-surface`, `border-line`, `text-ink`, `bg-accent`, ...); shared class strings live in `lib/ui.ts`.
+- Panels use hairline borders with no shadows (shadows only on overlays); radius hierarchy is panels `rounded-lg`, controls `rounded-md`, stamps/labels `rounded-xs`.
+- Dark mode is opt-in from the account menu toggle, class-based on `<html>`, and persisted in `localStorage` under `rel-theme`, with an inline script applying it before content paints.
+- Loading uses pulse skeletons that respect reduced motion; only hover/color transitions are animated.
 - Server-renderable components by default; `"use client"` only where state, effects, or browser APIs are required.
 - Skeletons for loading, explicit empty states, and inline error messages with a retry action.
 

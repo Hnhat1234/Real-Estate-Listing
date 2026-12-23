@@ -6,6 +6,7 @@ import { useState, type FormEvent } from "react";
 import { ApiError } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
 import { validateLoginName } from "@/lib/validation";
+import { alertErrorClass, buttonPrimary, inputClass, labelClass } from "@/lib/ui";
 
 interface FieldErrors {
   email?: string;
@@ -61,12 +62,12 @@ export default function LoginPage() {
   }
 
   return (
-    <div className="mx-auto flex max-w-md flex-col gap-6 px-6 py-12">
-      <h1 className="text-2xl font-semibold">Login</h1>
+    <div className="mx-auto flex w-full max-w-md flex-col gap-7 px-5 py-12 sm:py-16">
+      <h1 className="font-display text-3xl leading-tight text-ink sm:text-4xl">Login</h1>
 
-      <form onSubmit={handleSubmit} noValidate className="flex flex-col gap-4">
-        <div className="flex flex-col gap-1">
-          <label htmlFor="email" className="text-sm font-medium">
+      <form onSubmit={handleSubmit} noValidate className="flex flex-col gap-5">
+        <div className="flex flex-col gap-1.5">
+          <label htmlFor="email" className={labelClass}>
             Email or name
           </label>
           <input
@@ -77,17 +78,17 @@ export default function LoginPage() {
             onChange={(event) => setEmail(event.target.value)}
             aria-invalid={Boolean(errors.email)}
             aria-describedby={errors.email ? "email-error" : undefined}
-            className="rounded-md border border-zinc-300 px-3 py-2 text-sm dark:border-zinc-700 dark:bg-zinc-950"
+            className={inputClass}
           />
           {errors.email && (
-            <p id="email-error" className="text-sm text-red-600 dark:text-red-400">
+            <p id="email-error" className="text-sm text-danger">
               {errors.email}
             </p>
           )}
         </div>
 
-        <div className="flex flex-col gap-1">
-          <label htmlFor="password" className="text-sm font-medium">
+        <div className="flex flex-col gap-1.5">
+          <label htmlFor="password" className={labelClass}>
             Password
           </label>
           <input
@@ -98,35 +99,31 @@ export default function LoginPage() {
             onChange={(event) => setPassword(event.target.value)}
             aria-invalid={Boolean(errors.password)}
             aria-describedby={errors.password ? "password-error" : undefined}
-            className="rounded-md border border-zinc-300 px-3 py-2 text-sm dark:border-zinc-700 dark:bg-zinc-950"
+            className={inputClass}
           />
           {errors.password && (
-            <p id="password-error" className="text-sm text-red-600 dark:text-red-400">
+            <p id="password-error" className="text-sm text-danger">
               {errors.password}
             </p>
           )}
         </div>
 
         {formError && (
-          <p role="alert" className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700 dark:bg-red-950 dark:text-red-300">
+          <p role="alert" className={alertErrorClass}>
             {formError}
           </p>
         )}
 
-        <button
-          type="submit"
-          disabled={submitting}
-          className="rounded-md bg-zinc-900 px-4 py-2 text-sm font-medium text-white hover:bg-zinc-700 disabled:opacity-60 dark:bg-white dark:text-black dark:hover:bg-zinc-200"
-        >
+        <button type="submit" disabled={submitting} className={`${buttonPrimary} w-full`}>
           {submitting ? "Logging in..." : "Login"}
         </button>
       </form>
 
-      <div className="flex items-center justify-between text-sm">
-        <Link href="/forgot-password" className="hover:underline">
+      <div className="flex flex-wrap items-center justify-between gap-3 text-sm text-ink-soft">
+        <Link href="/forgot-password" className="text-accent underline-offset-4 hover:underline">
           Forgot password?
         </Link>
-        <Link href="/register" className="hover:underline">
+        <Link href="/register" className="text-accent underline-offset-4 hover:underline">
           Create an account
         </Link>
       </div>

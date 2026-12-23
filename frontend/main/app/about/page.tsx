@@ -1,8 +1,8 @@
 export default function AboutPage() {
   return (
-    <div className="mx-auto flex max-w-3xl flex-col gap-6 px-6 py-12">
-      <h1 className="text-2xl font-semibold">About</h1>
-      <div className="flex flex-col gap-4 text-sm text-zinc-600 dark:text-zinc-400">
+    <div className="mx-auto flex w-full max-w-2xl flex-col gap-6 px-5 py-10 sm:px-8 sm:py-14">
+      <h1 className="font-display text-3xl leading-tight text-ink sm:text-4xl">About</h1>
+      <div className="flex max-w-[62ch] flex-col gap-4 text-base leading-relaxed text-ink-soft">
         <p>
           Real Estate Listing Portal is a property marketplace where visitors browse published
           listings with their location, price, and status.

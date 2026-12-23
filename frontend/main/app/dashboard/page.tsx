@@ -4,14 +4,19 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { AdminNav } from "@/components/AdminNav";
 import { ListingCard } from "@/components/ListingCard";
+import { ListingSkeletonGrid } from "@/components/ListingSkeletonGrid";
 import { RequireAuth, RequireRole } from "@/components/RequireAuth";
 import { ApiError, apiRequest } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
 import type { ListingSummary, Page, UserRole } from "@/lib/types";
+import {
+  alertErrorClass,
+  buttonDangerSmall,
+  buttonGhostSmall,
+  buttonPrimarySmall,
+} from "@/lib/ui";
 
 const DASHBOARD_ROLES: UserRole[] = ["agent", "admin"];
-const actionButtonClass =
-  "rounded-md border border-zinc-300 px-3 py-1 text-xs hover:bg-zinc-100 disabled:opacity-60 dark:border-zinc-700 dark:hover:bg-zinc-900";
 
 function AgentDashboard() {
   const [listings, setListings] = useState<ListingSummary[] | null>(null);
@@ -75,34 +80,41 @@ function AgentDashboard() {
   }
 
   return (
-    <div className="mx-auto flex max-w-5xl flex-col gap-6 px-6 py-12">
-      <div className="flex items-center justify-between gap-4">
-        <h1 className="text-2xl font-semibold">Dashboard</h1>
-        <Link
-          href="/dashboard/listings/new"
-          className="rounded-md bg-zinc-900 px-4 py-2 text-sm font-medium text-white hover:bg-zinc-700 dark:bg-white dark:text-black dark:hover:bg-zinc-200"
-        >
+    <div className="mx-auto flex w-full max-w-6xl flex-col gap-7 px-5 py-10 sm:px-8 sm:py-14">
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <h1 className="font-display text-3xl leading-tight text-ink sm:text-4xl">Dashboard</h1>
+        <Link href="/dashboard/listings/new" className={buttonPrimarySmall}>
           New listing
         </Link>
       </div>
 
       {error && (
-        <p role="alert" className="text-sm text-red-600 dark:text-red-400">
+        <p role="alert" className={alertErrorClass}>
           {error}
         </p>
       )}
       {actionError && (
-        <p role="alert" className="text-sm text-red-600 dark:text-red-400">
+        <p role="alert" className={alertErrorClass}>
           {actionError}
         </p>
       )}
 
       {error ? null : listings === null ? (
-        <p className="text-sm text-zinc-500 dark:text-zinc-400">Loading...</p>
+        <>
+          <p role="status" className="sr-only">
+            Loading your listings...
+          </p>
+          <ListingSkeletonGrid className="sm:grid-cols-2 lg:grid-cols-3" />
+        </>
       ) : listings.length === 0 ? (
-        <p className="text-sm text-zinc-500 dark:text-zinc-400">No listings yet.</p>
+        <div className="flex flex-col items-start gap-3 rounded-lg border border-dashed border-line-strong bg-surface p-8">
+          <p className="font-display text-2xl text-ink">No listings yet</p>
+          <p className="text-sm text-ink-soft">
+            Use New listing to add your first property.
+          </p>
+        </div>
       ) : (
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
           {listings.map((listing) => (
             <ListingCard
               key={listing.id}
@@ -111,13 +123,13 @@ function AgentDashboard() {
                 <>
                   <Link
                     href={`/listings/view?id=${listing.id}`}
-                    className={actionButtonClass}
+                    className={buttonGhostSmall}
                   >
                     View
                   </Link>
                   <Link
                     href={`/dashboard/listings/edit?id=${listing.id}`}
-                    className={actionButtonClass}
+                    className={buttonGhostSmall}
                   >
                     Edit
                   </Link>
@@ -126,7 +138,7 @@ function AgentDashboard() {
                       type="button"
                       disabled={busyId === listing.id}
                       onClick={() => runAction(listing, "publish")}
-                      className={actionButtonClass}
+                      className={buttonPrimarySmall}
                     >
                       Publish
                     </button>
@@ -136,7 +148,7 @@ function AgentDashboard() {
                       type="button"
                       disabled={busyId === listing.id}
                       onClick={() => runAction(listing, "archive")}
-                      className={actionButtonClass}
+                      className={buttonGhostSmall}
                     >
                       Archive
                     </button>
@@ -145,7 +157,7 @@ function AgentDashboard() {
                     type="button"
                     disabled={busyId === listing.id}
                     onClick={() => runAction(listing, "delete")}
-                    className={actionButtonClass}
+                    className={buttonDangerSmall}
                   >
                     Delete
                   </button>
@@ -159,11 +171,36 @@ function AgentDashboard() {
   );
 }
 
+const ADMIN_CARDS = [
+  {
+    href: "/dashboard/users",
+    title: "Users",
+    description: "Review roles and enable or disable accounts.",
+  },
+  {
+    href: "/dashboard/listings",
+    title: "Listings",
+    description: "Archive or restore published listings.",
+  },
+];
+
 function AdminDashboard() {
   return (
-    <div className="mx-auto flex max-w-4xl flex-col gap-6 px-6 py-12">
-      <h1 className="text-2xl font-semibold">Dashboard</h1>
+    <div className="mx-auto flex w-full max-w-4xl flex-col gap-7 px-5 py-10 sm:px-8 sm:py-14">
+      <h1 className="font-display text-3xl leading-tight text-ink sm:text-4xl">Dashboard</h1>
       <AdminNav />
+      <div className="grid gap-4 sm:grid-cols-2">
+        {ADMIN_CARDS.map((card) => (
+          <Link
+            key={card.href}
+            href={card.href}
+            className="flex flex-col gap-2 rounded-lg border border-line bg-surface p-5 transition-colors hover:border-line-strong"
+          >
+            <span className="font-display text-2xl leading-none text-ink">{card.title}</span>
+            <span className="text-sm text-ink-soft">{card.description}</span>
+          </Link>
+        ))}
+      </div>
     </div>
   );
 }
