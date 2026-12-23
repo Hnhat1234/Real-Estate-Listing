@@ -48,13 +48,14 @@ Access token claims:
 API Gateway routes image upload/object and processing endpoints to the public image Lambda outside the VPC:
 
 - `POST /listings/{id}/images`
+- `POST /listings/{id}/images/upload`
 - `POST /listings/{id}/images/{imageId}/complete`
 - `DELETE /listings/{id}/images/{imageId}`
 - `GET /admin/images/{imageId}`
 - `PATCH /admin/images/{imageId}/moderation`
 - `POST /admin/images/{imageId}/reprocess`
 
-All other routes use the private backend Lambda inside the VPC. The public image Lambda is the only function that interacts with S3 and Rekognition: it creates presigned upload URLs, checks/reads/deletes media objects, and calls Rekognition. It invokes the private backend through IAM to authenticate/authorize callers and to read or write the database. The backend performs only database work for these routes; it needs no S3 or Rekognition permissions and no S3 Gateway Endpoint or NAT.
+All other routes use the private backend Lambda inside the VPC. The public image Lambda is the only function that interacts with S3 and Rekognition: it creates presigned upload URLs, stores bytes from direct uploads, checks/reads/deletes media objects, and calls Rekognition. It invokes the private backend through IAM to authenticate/authorize callers and to read or write the database. The backend performs only database work for these routes; it needs no S3 or Rekognition permissions and no S3 Gateway Endpoint or NAT.
 
 ## Endpoints
 
@@ -77,6 +78,7 @@ All other routes use the private backend Lambda inside the VPC. The public image
 | `POST` | `/listings/{id}/publish` | owner | Transition `draft` → `published` |
 | `POST` | `/listings/{id}/archive` | owner | Transition `published` → `archived` |
 | `POST` | `/listings/{id}/images` | owner | Get a presigned upload URL |
+| `POST` | `/listings/{id}/images/upload` | owner | Upload image bytes directly (same 30-image / 5 MiB / JPEG-PNG rules) |
 | `POST` | `/listings/{id}/images/{imageId}/complete` | owner | Mark upload finished (fallback if the S3 event lags) |
 | `DELETE` | `/listings/{id}/images/{imageId}` | owner | Remove an image |
 | `PATCH` | `/listings/{id}/images/order` | owner | Reorder images |
@@ -171,7 +173,7 @@ Every non-2xx response:
 | 403 | `FORBIDDEN`, `NOT_OWNER`, `IMAGE_LIMIT_REACHED`, `ACCOUNT_DISABLED` | Authenticated but not allowed |
 | 404 | `LISTING_NOT_FOUND`, `IMAGE_NOT_FOUND` | Resource does not exist or is not visible |
 | 409 | `INVALID_STATE_TRANSITION`, `ALREADY_PUBLISHED`, `EMAIL_ALREADY_REGISTERED` | Conflict with current state |
-| 413 | `PAYLOAD_TOO_LARGE` | API JSON request body exceeds 1 MiB; S3 upload failures are separate |
+| 413 | `PAYLOAD_TOO_LARGE` | JSON request body exceeds 1 MiB or raw image upload exceeds the image limit; S3 upload failures are separate |
 | 429 | `RATE_LIMITED`, `ACCOUNT_LOCKED` | Throttled or temporarily locked after failed logins |
 | 500 | `INTERNAL_ERROR` | Unhandled; `requestId` correlates with logs |
 
@@ -370,6 +372,20 @@ Partial update; only fields present are changed. `status` cannot be set directly
 
 ## Image upload flow
 
+There are two upload paths. Both enforce the same limits: 30 images per listing, 5 MiB per image, `image/jpeg|png`; exceeding them returns `403 IMAGE_LIMIT_REACHED` or `400 VALIDATION_FAILED`.
+
+### Direct upload
+
+`POST /listings/{id}/images/upload` (routed to the public image Lambda) accepts the raw image bytes as the request body with `Content-Type: image/jpeg` or `image/png` and the bearer token. Typically the client `POST`s the file directly to the API; no presigned URL round-trip is needed.
+
+- The public image Lambda validates the content type and that the body is 1 byte to the configured maximum (5 MiB by default), forwards `x-upload-content-type` and `x-upload-size-bytes` to the private backend with no body, and the backend validates the same metadata via `validateImageUpload`.
+- The backend verifies ownership and the image limit, inserts a `pending` `listing_images` row, and stores the bytes to `listings/{listingId}/{imageId}.{ext}` (the public image Lambda performs the S3 `PutObject`).
+- Returns `201` with `{ "imageId": "0192f3a4-5b6c-7d8e-9f01-23456789abce", "status": "pending" }`. The image starts `pending`; process it via the S3 event or `POST .../images/{imageId}/complete`.
+
+Errors: `400 VALIDATION_FAILED` for unsupported type/oversized payload, `401`, `403 NOT_OWNER`, `403 IMAGE_LIMIT_REACHED`, `404 LISTING_NOT_FOUND`, and `413 PAYLOAD_TOO_LARGE` when the raw body exceeds the limit.
+
+### Presigned upload
+
 1. `POST /listings/{id}/images` (routed to the public image Lambda)
 
 ```json
@@ -391,8 +407,6 @@ The public image Lambda invokes the private backend to authenticate the caller, 
 2. Browser `PUT`s the file to `uploadUrl` with the returned headers. No auth header (the signature is the auth).
 3. The S3 `ObjectCreated` event triggers the public image Lambda. It asks the private backend for pending work, reads the object, calls Rekognition, and invokes the private backend to persist labels and status. The image moves from `pending` to `ready` or `rejected`.
 4. If the S3 event has not arrived within 60 seconds, the client calls `POST .../images/{imageId}/complete`, also routed to the public image Lambda. It invokes the private backend for ownership and state checks, checks S3 `HeadObject`, runs Rekognition, and has the backend persist the result synchronously.
-
-Limits: 30 images per listing, 5 MiB per image, `image/jpeg|png`. Exceeding limits returns `403 IMAGE_LIMIT_REACHED` or `400 VALIDATION_FAILED`.
 
 ## `GET /locations/suggest`
 
@@ -449,6 +463,7 @@ Every route uses a Lambda proxy integration (`AWS_PROXY`, payload format `2.0`).
 | `POST` | `/listings/{id}/publish` | owner | `id` | — | — |
 | `POST` | `/listings/{id}/archive` | owner | `id` | — | — |
 | `POST` | `/listings/{id}/images` | owner | `id` | — | `{ contentType, sizeBytes }` |
+| `POST` | `/listings/{id}/images/upload` | owner | `id` | — | raw image bytes (`Content-Type: image/jpeg` or `image/png`) |
 | `POST` | `/listings/{id}/images/{imageId}/complete` | owner | `id`, `imageId` | — | — |
 | `DELETE` | `/listings/{id}/images/{imageId}` | owner | `id`, `imageId` | — | — |
 | `PATCH` | `/listings/{id}/images/order` | owner | `id` | — | `{ imageIds }` |
@@ -527,6 +542,7 @@ The handler returns a proxy response; there are no mapping templates:
 | `POST` | `/listings/{id}/publish` | `200` | `401`, `403`, `404`, `409` |
 | `POST` | `/listings/{id}/archive` | `200` | `401`, `403`, `404`, `409` |
 | `POST` | `/listings/{id}/images` | `201` | `400`, `401`, `403`, `404` |
+| `POST` | `/listings/{id}/images/upload` | `201` | `400`, `401`, `403`, `404`, `413` |
 | `POST` | `/listings/{id}/images/{imageId}/complete` | `200` | `401`, `403`, `404` |
 | `DELETE` | `/listings/{id}/images/{imageId}` | `204` | `401`, `403`, `404` |
 | `PATCH` | `/listings/{id}/images/order` | `200` | `400`, `401`, `403`, `404` |
@@ -552,6 +568,8 @@ JSON Schema draft-04 (the format used by API Gateway REST API models), one self-
 | `PATCH /listings/{id}` | `UpdateListingRequest` |
 | `POST /listings/{id}/images` | `CreateImageUploadRequest` |
 | `PATCH /listings/{id}/images/order` | `ReorderImagesRequest` |
+
+`POST /listings/{id}/images/upload` has no JSON model; its request body is the raw image bytes.
 
 ### RegisterRequest
 

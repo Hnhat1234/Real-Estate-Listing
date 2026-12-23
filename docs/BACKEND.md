@@ -375,6 +375,7 @@ Admins can use these APIs for their own listings. Every mutation requires a bear
 | `POST /listings/{id}/publish` | Publish a complete draft with at least one `ready` image. | `200` published listing | ☑ Implemented · FE_16 |
 | `POST /listings/{id}/archive` | Archive a published listing. | `200` archived listing | ☑ Implemented · FE_17 |
 | `POST /listings/{id}/images` | Submit `contentType` and `sizeBytes` to create an image record and request an S3 upload URL. | `201` `imageId`, PUT URL, headers, and expiry | ☑ Implemented · FE_18 |
+| `POST /listings/{id}/images/upload` | Upload image bytes directly in the request body (`image/jpeg` or `image/png`). | `201` `{ imageId, status: "pending" }` | ☑ Implemented · FE_18 |
 | `POST /listings/{id}/images/{imageId}/complete` | Check the S3 object and process a pending upload on demand. | `200` image and status | ☑ Implemented · FE_20 |
 | `PATCH /listings/{id}/images/order` | Submit `{ imageIds }` to reorder listing images. | `200` updated image order | ☑ Implemented · FE_20 |
 | `DELETE /listings/{id}/images/{imageId}` | Delete the image record and S3 object. | `204` | ☑ Implemented · FE_20 |
@@ -491,6 +492,7 @@ The current lifecycle is `draft` → `published` → `archived`. Admin recovery 
   3. The public image Lambda invokes the backend to verify ownership, check the 30-image listing limit, and insert a `pending` `listing_images` row; using its S3 access, it generates a presigned `PUT` URL for key `listings/{listingId}/{imageId}.{ext}`.
   4. The public image Lambda returns `201` with `{ imageId, uploadUrl, method, headers, expiresAt }`.
   5. Client uploads the file directly to S3 using the presigned URL (no bearer header) and begins polling image status.
+- **Direct upload alternative:** the client may instead send the raw image bytes to `POST /listings/{id}/images/upload` with `Content-Type: image/jpeg` or `image/png` and the bearer token. The public image Lambda validates the type and size and forwards the metadata to the backend, which enforces ownership and the 30-image limit, inserts the `pending` row, and has the public Lambda store the bytes at `listings/{listingId}/{imageId}.{ext}`. It returns `201` with `{ imageId, status: "pending" }`; processing then follows the same S3 event or complete flow.
 - **Exception Flow:**
   - Invalid content type, size, or body fields → `400 VALIDATION_FAILED`.
   - Listing already has 30 images → `403 IMAGE_LIMIT_REACHED`.
@@ -652,7 +654,7 @@ System entry points for event triggers and deployment
 
 - Apply migration `0003_image_moderation.sql` before using image processing or the image Admin APIs. It adds generation tokens, review fields, reprocess request time, and an audit table. Existing image rows receive generation UUIDs automatically.
 - Upload validation accepts JPEG and PNG up to 5 MiB. `MAX_IMAGE_BYTES` can lower the limit. Dimensions remain nullable until image dimension extraction is implemented.
-- Route image upload/object routes (`POST /listings/{id}/images`, `complete`, `DELETE` image, and Admin image detail/moderation/reprocess) to the public image Lambda. `public_lambda` is the only function that interacts with S3 and Rekognition; the private backend handles authentication, ownership/Admin checks, and database reads/writes for these routes.
+- Route image upload/object routes (`POST /listings/{id}/images`, `POST /listings/{id}/images/upload`, `complete`, `DELETE` image, and Admin image detail/moderation/reprocess) to the public image Lambda. `public_lambda` is the only function that interacts with S3 and Rekognition; the private backend handles authentication, ownership/Admin checks, and database reads/writes for these routes.
 - Reprocess sends `{ imageId, processingVersion }` with asynchronous invocation. A `202` response confirms delivery acceptance. A delivery failure returns `503 IMAGE_PROCESSOR_UNAVAILABLE` and leaves the pending generation available for retry through the same endpoint. Monitor failed events and retry if automatic delivery is exhausted.
 - Retain source files in a private media bucket to support review. Restrict direct bucket/CDN access to pending/rejected files. Previously issued signed URLs remain usable until expiry, so short URL lifetimes and storage access configuration matter when removing access.
 - Approve/reprocess checks source existence and supported metadata. Legacy rejected images already deleted from S3 need a new upload. Reject records a decision without deleting the source. Owners can still explicitly delete their images.
