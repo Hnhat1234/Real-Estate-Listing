@@ -1,16 +1,7 @@
 const { getConfig } = require('./config');
-const { getPool } = require('./db');
+const { getPool, withTransaction } = require('./db');
 const { isUuid } = require('./validation');
-const { uuidv7 } = require('./tokens');
-
-let client;
-
-const DEFAULT_INVOKE_TIMEOUT_MS = 5000;
-
-function invokeTimeoutMs() {
-  const value = Number(process.env.EMAIL_INVOKE_TIMEOUT_MS);
-  return Number.isFinite(value) && value > 0 ? value : DEFAULT_INVOKE_TIMEOUT_MS;
-}
+const { randomToken, sha256Hex, uuidv7 } = require('./tokens');
 
 function escapeHtml(value) {
   return String(value)
@@ -86,29 +77,119 @@ async function createEmailJob(db, { userId = null, pendingRegistrationId = null,
   return id;
 }
 
-function isEmailSenderConfigured() {
-  return Boolean(getConfig().email.senderFunctionName);
+const EMAIL_PURPOSES = ['email_verification', 'password_reset'];
+
+function normalizeEmail(value) {
+  if (typeof value !== 'string') throw new Error('Invalid email.');
+  const email = value.trim().toLowerCase();
+  if (email.length === 0 || email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    throw new Error('Invalid email.');
+  }
+  return email;
 }
 
-async function enqueueEmail(jobId, message) {
-  const functionName = getConfig().email.senderFunctionName;
-  if (!functionName) throw new Error('EMAIL_SENDER_FUNCTION_NAME is not configured.');
-  const { LambdaClient, InvokeCommand } = await import('@aws-sdk/client-lambda');
-  if (!client) client = new LambdaClient({ region: getConfig().media.region });
-  const result = await client.send(new InvokeCommand({
-    FunctionName: functionName,
-    InvocationType: 'Event',
-    Payload: Buffer.from(JSON.stringify({ operation: 'email.send', jobId, ...message })),
-  }), { abortSignal: AbortSignal.timeout(invokeTimeoutMs()) });
-  if (result.StatusCode !== 202) throw new Error('Email invocation was not accepted.');
-}
-
-async function markEmailJobFailed(jobId, error) {
-  await getPool().query(
-    `UPDATE email_jobs SET status = 'failed', error = $2, updated_at = now()
-     WHERE id = $1 AND status <> 'sent'`,
-    [jobId, String(error).slice(0, 1000)],
+async function recentJobCount(db, column, id, purpose) {
+  const { rows } = await db.query(
+    `SELECT count(*)::int AS count FROM email_jobs
+     WHERE ${column} = $1 AND purpose = $2 AND status <> 'failed'
+       AND created_at > now() - interval '1 hour'`,
+    [id, purpose],
   );
+  return rows[0].count;
+}
+
+async function prepareEmail({ email: rawEmail, purpose }) {
+  if (!EMAIL_PURPOSES.includes(purpose)) throw new Error('Invalid email purpose.');
+  const email = normalizeEmail(rawEmail);
+  const db = getPool();
+
+  const { rows: userRows } = await db.query(
+    `SELECT id, email, display_name, status, email_verified_at FROM users WHERE lower(email) = $1`,
+    [email],
+  );
+  const user = userRows[0];
+
+  if (purpose === 'password_reset') {
+    if (!user) return { skipped: true };
+    if (await recentJobCount(db, 'user_id', user.id, purpose) >= 3) return { skipped: true };
+    return withTransaction(async (client) => {
+      const token = randomToken();
+      await client.query(
+        `INSERT INTO one_time_tokens (id, user_id, purpose, token_hash, expires_at)
+         VALUES ($1, $2, 'password_reset', $3, $4)`,
+        [uuidv7(), user.id, sha256Hex(token), new Date(Date.now() + 60 * 60 * 1000)],
+      );
+      const jobId = await createEmailJob(client, {
+        userId: user.id,
+        recipient: user.email,
+        purpose: 'password_reset',
+      });
+      return {
+        job: {
+          jobId,
+          to: user.email,
+          ...buildPasswordResetEmail({ displayName: user.display_name, token }),
+        },
+      };
+    });
+  }
+
+  if (user) {
+    if (user.status === 'disabled' || user.email_verified_at) return { skipped: true };
+    if (await recentJobCount(db, 'user_id', user.id, purpose) >= 3) return { skipped: true };
+    return withTransaction(async (client) => {
+      const token = randomToken();
+      await client.query(
+        `INSERT INTO one_time_tokens (id, user_id, purpose, token_hash, expires_at)
+         VALUES ($1, $2, 'email_verification', $3, $4)`,
+        [uuidv7(), user.id, sha256Hex(token), new Date(Date.now() + 24 * 60 * 60 * 1000)],
+      );
+      const jobId = await createEmailJob(client, {
+        userId: user.id,
+        recipient: user.email,
+        purpose: 'email_verification',
+      });
+      return {
+        job: {
+          jobId,
+          to: user.email,
+          ...buildVerificationEmail({ displayName: user.display_name, token }),
+        },
+      };
+    });
+  }
+
+  const { rows: pendingRows } = await db.query(
+    `SELECT id, email, display_name FROM pending_registrations WHERE email = $1`,
+    [email],
+  );
+  const pending = pendingRows[0];
+  if (!pending) return { skipped: true };
+  if (await recentJobCount(db, 'pending_registration_id', pending.id, purpose) >= 3) {
+    return { skipped: true };
+  }
+  return withTransaction(async (client) => {
+    const token = randomToken();
+    const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000);
+    await client.query(
+      `UPDATE pending_registrations
+       SET token_hash = $2, expires_at = $3, updated_at = now()
+       WHERE id = $1`,
+      [pending.id, sha256Hex(token), expiresAt],
+    );
+    const jobId = await createEmailJob(client, {
+      pendingRegistrationId: pending.id,
+      recipient: pending.email,
+      purpose: 'email_verification',
+    });
+    return {
+      job: {
+        jobId,
+        to: pending.email,
+        ...buildVerificationEmail({ displayName: pending.display_name, token }),
+      },
+    };
+  });
 }
 
 async function completeEmailJob({ jobId, status, error }) {
@@ -135,8 +216,6 @@ module.exports = {
   buildVerificationEmail,
   buildPasswordResetEmail,
   createEmailJob,
-  isEmailSenderConfigured,
-  enqueueEmail,
-  markEmailJobFailed,
+  prepareEmail,
   completeEmailJob,
 };

@@ -4,7 +4,7 @@ import { useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";
 import { RequireAuth } from "@/components/RequireAuth";
 import { ApiError } from "@/lib/api";
-import { changePassword } from "@/lib/auth";
+import { changePassword, sendEmail } from "@/lib/auth";
 import { useAuth } from "@/lib/auth-context";
 import { validateDisplayName, validateEmail, validateNewPassword } from "@/lib/validation";
 import {
@@ -57,6 +57,7 @@ function SettingsContent() {
         email: email.trim().toLowerCase(),
       });
       if (updated.email !== currentEmail) {
+        await sendEmail(updated.email, "email_verification").catch(() => {});
         await logout();
         router.replace("/login");
         return;

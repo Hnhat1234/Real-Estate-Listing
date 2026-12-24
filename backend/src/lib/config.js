@@ -40,7 +40,6 @@ function getConfig() {
       maxImagesPerListing: Number(process.env.MAX_IMAGES_PER_LISTING || 30),
     },
     email: {
-      senderFunctionName: process.env.EMAIL_SENDER_FUNCTION_NAME,
       siteUrl: process.env.SITE_URL || process.env.WEB_ORIGIN || 'http://localhost:3000',
     },
     webOrigin: process.env.WEB_ORIGIN || 'http://localhost:3000',

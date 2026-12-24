@@ -4,7 +4,6 @@ const { randomUUID } = require('node:crypto');
 const {
   buildVerificationEmail,
   buildPasswordResetEmail,
-  enqueueEmail,
   completeEmailJob,
 } = require('../src/lib/email-jobs');
 
@@ -30,43 +29,6 @@ test('verification and reset email builders include links and escape display nam
   });
   assert.equal(reset.subject, 'Reset your password');
   assert.match(reset.text, /https:\/\/portal\.example\.com\/reset-password\?token=reset%20token/);
-});
-
-test('email jobs enqueue asynchronous invocations with the sender job payload', async (t) => {
-  const previous = process.env.EMAIL_SENDER_FUNCTION_NAME;
-  t.after(() => {
-    if (previous === undefined) delete process.env.EMAIL_SENDER_FUNCTION_NAME;
-    else process.env.EMAIL_SENDER_FUNCTION_NAME = previous;
-  });
-  const jobId = randomUUID();
-  const message = {
-    to: 'agent@example.com',
-    subject: 'Verify your email address',
-    text: 'Open the link',
-    html: '<p>Open the link</p>',
-  };
-
-  delete process.env.EMAIL_SENDER_FUNCTION_NAME;
-  await assert.rejects(enqueueEmail(jobId, message), /EMAIL_SENDER_FUNCTION_NAME/);
-
-  process.env.EMAIL_SENDER_FUNCTION_NAME = 'test-email-sender';
-  const { LambdaClient } = await import('@aws-sdk/client-lambda');
-  const send = t.mock.method(LambdaClient.prototype, 'send', async (command, options) => {
-    assert.equal(command.input.FunctionName, 'test-email-sender');
-    assert.equal(command.input.InvocationType, 'Event');
-    assert.ok(options?.abortSignal instanceof AbortSignal);
-    assert.deepEqual(
-      JSON.parse(command.input.Payload.toString()),
-      { operation: 'email.send', jobId, ...message },
-    );
-    return { StatusCode: 202 };
-  });
-  await enqueueEmail(jobId, message);
-
-  send.mock.mockImplementation(async () => ({ StatusCode: 200 }));
-  await assert.rejects(enqueueEmail(jobId, message), /not accepted/);
-  send.mock.mockImplementation(async () => { throw new Error('Permission denied'); });
-  await assert.rejects(enqueueEmail(jobId, message), /Permission denied/);
 });
 
 test('email completion rejects malformed job ids and statuses', async () => {

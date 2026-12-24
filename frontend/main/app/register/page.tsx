@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useState, type FormEvent } from "react";
 import { ApiError } from "@/lib/api";
+import { sendEmail } from "@/lib/auth";
 import { useAuth } from "@/lib/auth-context";
 import { validateDisplayName, validateEmail, validateNewPassword } from "@/lib/validation";
 import {
@@ -52,7 +53,9 @@ export default function RegisterPage() {
 
     setSubmitting(true);
     try {
-      await register(email.trim().toLowerCase(), password, displayName.trim());
+      const normalizedEmail = email.trim().toLowerCase();
+      await register(normalizedEmail, password, displayName.trim());
+      await sendEmail(normalizedEmail, "email_verification").catch(() => {});
       setRegistered(true);
     } catch (err) {
       if (err instanceof ApiError) {

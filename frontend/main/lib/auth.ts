@@ -72,10 +72,12 @@ export async function logout(): Promise<void> {
   }
 }
 
-export async function forgotPassword(email: string): Promise<void> {
-  await apiRequest<void>("/auth/forgot-password", {
+export type EmailPurpose = "email_verification" | "password_reset";
+
+export async function sendEmail(email: string, purpose: EmailPurpose): Promise<void> {
+  await apiRequest<void>("/emails/send", {
     method: "POST",
-    body: { email },
+    body: { email, purpose },
     auth: false,
     retryOnExpired: false,
   });
@@ -94,15 +96,6 @@ export async function verifyEmail(token: string): Promise<void> {
   await apiRequest<void>("/auth/verify-email", {
     method: "POST",
     body: { token },
-    auth: false,
-    retryOnExpired: false,
-  });
-}
-
-export async function resendVerification(email: string): Promise<void> {
-  await apiRequest<void>("/auth/resend-verification", {
-    method: "POST",
-    body: { email },
     auth: false,
     retryOnExpired: false,
   });

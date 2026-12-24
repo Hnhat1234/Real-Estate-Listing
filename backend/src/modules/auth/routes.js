@@ -6,14 +6,6 @@ const { AppError, validationError, invalidCredentials } = require('../../lib/err
 const { hashPassword, verifyPassword, verifyDummyPassword } = require('../../lib/password');
 const { signAccessToken } = require('../../lib/jwt');
 const { randomToken, sha256Hex, uuidv7 } = require('../../lib/tokens');
-const {
-  buildVerificationEmail,
-  buildPasswordResetEmail,
-  createEmailJob,
-  isEmailSenderConfigured,
-  enqueueEmail,
-  markEmailJobFailed,
-} = require('../../lib/email-jobs');
 const { requireAuth } = require('../../middleware/auth');
 
 const router = express.Router();
@@ -91,17 +83,6 @@ async function createSession(db, user) {
   };
 }
 
-async function createOneTimeToken(db, userId, purpose, ttlMs) {
-  const token = randomToken();
-  const expiresAt = new Date(Date.now() + ttlMs);
-  await db.query(
-    `INSERT INTO one_time_tokens (id, user_id, purpose, token_hash, expires_at)
-     VALUES ($1, $2, $3, $4, $5)`,
-    [uuidv7(), userId, purpose, sha256Hex(token), expiresAt],
-  );
-  return token;
-}
-
 function newVerificationToken(ttlMs) {
   const token = randomToken();
   return {
@@ -109,51 +90,6 @@ function newVerificationToken(ttlMs) {
     tokenHash: sha256Hex(token),
     expiresAt: new Date(Date.now() + ttlMs),
   };
-}
-
-function logDevToken(req, purpose, token, extra = {}) {
-  if (getConfig().nodeEnv === 'production') return;
-  console.log(
-    JSON.stringify({
-      level: 'info',
-      requestId: req.id,
-      purpose,
-      token,
-      ...extra,
-    }),
-  );
-}
-
-async function safeMarkEmailJobFailed(jobId, error) {
-  try {
-    await markEmailJobFailed(jobId, error);
-  } catch (err) {
-    console.error(JSON.stringify({
-      level: 'error',
-      jobId,
-      message: err?.message || 'Email job status update failed.',
-    }));
-  }
-}
-
-async function deliverEmail(req, { jobId, purpose, token, userId, pendingRegistrationId, to, content }) {
-  if (!isEmailSenderConfigured()) {
-    logDevToken(req, purpose, token, { userId, pendingRegistrationId });
-    await safeMarkEmailJobFailed(jobId, 'Email sender is not configured.');
-    return;
-  }
-  try {
-    await enqueueEmail(jobId, { to, ...content });
-  } catch (err) {
-    console.error(JSON.stringify({
-      level: 'error',
-      requestId: req.id,
-      purpose,
-      jobId,
-      message: err?.message || 'Email job dispatch failed.',
-    }));
-    await safeMarkEmailJobFailed(jobId, 'Email sender invocation failed.');
-  }
 }
 
 router.post('/auth/register', async (req, res) => {
@@ -172,9 +108,8 @@ router.post('/auth/register', async (req, res) => {
 
   const passwordHash = await hashPassword(password);
 
-  let registration;
   try {
-    registration = await withTransaction(async (client) => {
+    await withTransaction(async (client) => {
       const existing = await client.query(
         'SELECT id FROM users WHERE lower(email) = $1',
         [email],
@@ -182,8 +117,8 @@ router.post('/auth/register', async (req, res) => {
       if (existing.rows[0]) {
         throw new AppError('EMAIL_ALREADY_REGISTERED', 409, 'Email is already registered.');
       }
-      const { token, tokenHash, expiresAt } = newVerificationToken(24 * 60 * 60 * 1000);
-      const { rows } = await client.query(
+      const { tokenHash, expiresAt } = newVerificationToken(24 * 60 * 60 * 1000);
+      await client.query(
         `INSERT INTO pending_registrations
            (id, email, password_hash, display_name, token_hash, expires_at)
          VALUES ($1, $2, $3, $4, $5, $6)
@@ -192,17 +127,9 @@ router.post('/auth/register', async (req, res) => {
            display_name = EXCLUDED.display_name,
            token_hash = EXCLUDED.token_hash,
            expires_at = EXCLUDED.expires_at,
-           updated_at = now()
-         RETURNING id`,
+           updated_at = now()`,
         [uuidv7(), email, passwordHash, displayName, tokenHash, expiresAt],
       );
-      const pendingId = rows[0].id;
-      const emailJobId = await createEmailJob(client, {
-        pendingRegistrationId: pendingId,
-        recipient: email,
-        purpose: 'email_verification',
-      });
-      return { pendingId, verificationToken: token, emailJobId };
     });
   } catch (err) {
     if (err && err.code === '23505') {
@@ -210,17 +137,6 @@ router.post('/auth/register', async (req, res) => {
     }
     throw err;
   }
-  await deliverEmail(req, {
-    jobId: registration.emailJobId,
-    purpose: 'email_verification',
-    token: registration.verificationToken,
-    pendingRegistrationId: registration.pendingId,
-    to: email,
-    content: buildVerificationEmail({
-      displayName,
-      token: registration.verificationToken,
-    }),
-  });
   res.status(202).json({ message: 'Check your email to verify your account.' });
 });
 
@@ -400,150 +316,6 @@ router.post('/auth/logout', requireAuth, async (req, res) => {
   res.status(204).end();
 });
 
-router.post('/auth/forgot-password', async (req, res) => {
-  assertObject(req.body);
-  rejectUnknownFields(req.body, ['email']);
-  const email = validateEmail(req.body.email);
-
-  const { rows } = await getPool().query(
-    `SELECT id, email, display_name, status, email_verified_at FROM users WHERE lower(email) = $1`,
-    [email],
-  );
-  const user = rows[0];
-
-  if (user) {
-    const countResult = await getPool().query(
-      `SELECT count(*)::int AS count FROM one_time_tokens
-       WHERE user_id = $1 AND purpose = 'password_reset'
-         AND created_at > now() - interval '1 hour'`,
-      [user.id],
-    );
-    if (countResult.rows[0].count < 3) {
-      const created = await withTransaction(async (client) => {
-        const token = await createOneTimeToken(
-          client,
-          user.id,
-          'password_reset',
-          60 * 60 * 1000,
-        );
-        const jobId = await createEmailJob(client, {
-          userId: user.id,
-          recipient: user.email,
-          purpose: 'password_reset',
-        });
-        return { token, jobId };
-      });
-      await deliverEmail(req, {
-        jobId: created.jobId,
-        purpose: 'password_reset',
-        token: created.token,
-        userId: user.id,
-        to: user.email,
-        content: buildPasswordResetEmail({
-          displayName: user.display_name,
-          token: created.token,
-        }),
-      });
-    }
-  }
-
-  res.status(202).json({ message: 'If the account exists, a reset link has been sent.' });
-});
-
-router.post('/auth/resend-verification', async (req, res) => {
-  assertObject(req.body);
-  rejectUnknownFields(req.body, ['email']);
-  const email = validateEmail(req.body.email);
-
-  const { rows } = await getPool().query(
-    `SELECT id, email, display_name, status, email_verified_at FROM users WHERE lower(email) = $1`,
-    [email],
-  );
-  const user = rows[0];
-
-  if (user && user.status !== 'disabled' && !user.email_verified_at) {
-    const countResult = await getPool().query(
-      `SELECT count(*)::int AS count FROM one_time_tokens
-       WHERE user_id = $1 AND purpose = 'email_verification'
-         AND created_at > now() - interval '1 hour'`,
-      [user.id],
-    );
-    if (countResult.rows[0].count < 3) {
-      const created = await withTransaction(async (client) => {
-        const token = await createOneTimeToken(
-          client,
-          user.id,
-          'email_verification',
-          24 * 60 * 60 * 1000,
-        );
-        const jobId = await createEmailJob(client, {
-          userId: user.id,
-          recipient: user.email,
-          purpose: 'email_verification',
-        });
-        return { token, jobId };
-      });
-      await deliverEmail(req, {
-        jobId: created.jobId,
-        purpose: 'email_verification',
-        token: created.token,
-        userId: user.id,
-        to: user.email,
-        content: buildVerificationEmail({
-          displayName: user.display_name,
-          token: created.token,
-        }),
-      });
-    }
-  }
-
-  if (!user) {
-    const pendingResult = await getPool().query(
-      `SELECT id, email, display_name FROM pending_registrations WHERE email = $1`,
-      [email],
-    );
-    const pending = pendingResult.rows[0];
-    if (pending) {
-      const countResult = await getPool().query(
-        `SELECT count(*)::int AS count FROM email_jobs
-         WHERE pending_registration_id = $1 AND purpose = 'email_verification'
-           AND created_at > now() - interval '1 hour'`,
-        [pending.id],
-      );
-      if (countResult.rows[0].count < 3) {
-        const created = await withTransaction(async (client) => {
-          const { token, tokenHash, expiresAt } = newVerificationToken(24 * 60 * 60 * 1000);
-          await client.query(
-            `UPDATE pending_registrations
-             SET token_hash = $2, expires_at = $3, updated_at = now()
-             WHERE id = $1`,
-            [pending.id, tokenHash, expiresAt],
-          );
-          const jobId = await createEmailJob(client, {
-            pendingRegistrationId: pending.id,
-            recipient: pending.email,
-            purpose: 'email_verification',
-          });
-          return { token, jobId };
-        });
-        await deliverEmail(req, {
-          jobId: created.jobId,
-          purpose: 'email_verification',
-          token: created.token,
-          pendingRegistrationId: pending.id,
-          to: pending.email,
-          content: buildVerificationEmail({
-            displayName: pending.display_name,
-            token: created.token,
-          }),
-        });
-      }
-    }
-  }
-
-  res.status(202).json({ message: 'If the account exists, a verification email has been sent.' });
-});
-
 router.post('/auth/reset-password', async (req, res) => {
   assertObject(req.body);
   rejectUnknownFields(req.body, ['token', 'newPassword']);
@@ -720,32 +492,19 @@ router.patch('/me', requireAuth, async (req, res) => {
         `UPDATE users SET ${sets.join(', ')} WHERE id = ${idParam} RETURNING ${USER_RETURNING}`,
         params,
       );
-      let verificationToken = null;
-      let emailJobId = null;
       if (emailChanged) {
         await client.query(
           `UPDATE one_time_tokens SET used_at = now()
            WHERE user_id = $1 AND purpose = 'email_verification' AND used_at IS NULL`,
           [req.user.id],
         );
-        verificationToken = await createOneTimeToken(
-          client,
-          req.user.id,
-          'email_verification',
-          24 * 60 * 60 * 1000,
-        );
-        emailJobId = await createEmailJob(client, {
-          userId: req.user.id,
-          recipient: email,
-          purpose: 'email_verification',
-        });
         await client.query(
           `UPDATE refresh_tokens SET revoked_at = now()
            WHERE user_id = $1 AND revoked_at IS NULL`,
           [req.user.id],
         );
       }
-      return { user: rows[0], verificationToken, emailJobId };
+      return { user: rows[0] };
     });
   } catch (err) {
     if (err && err.code === '23505') {
@@ -754,19 +513,6 @@ router.patch('/me', requireAuth, async (req, res) => {
     throw err;
   }
 
-  if (outcome.verificationToken) {
-    await deliverEmail(req, {
-      jobId: outcome.emailJobId,
-      purpose: 'email_verification',
-      token: outcome.verificationToken,
-      userId: req.user.id,
-      to: outcome.user.email,
-      content: buildVerificationEmail({
-        displayName: outcome.user.display_name,
-        token: outcome.verificationToken,
-      }),
-    });
-  }
   res.json(serializeUser(outcome.user));
 });
 

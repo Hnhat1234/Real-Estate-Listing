@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useState, type FormEvent } from "react";
 import { ApiError } from "@/lib/api";
-import { forgotPassword } from "@/lib/auth";
+import { sendEmail } from "@/lib/auth";
 import { validateEmail } from "@/lib/validation";
 import {
   alertErrorClass,
@@ -31,7 +31,7 @@ export default function ForgotPasswordPage() {
 
     setSubmitting(true);
     try {
-      await forgotPassword(email.trim().toLowerCase());
+      await sendEmail(email.trim().toLowerCase(), "password_reset");
       setSent(true);
     } catch (err) {
       if (err instanceof ApiError) {

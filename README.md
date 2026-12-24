@@ -95,7 +95,6 @@ Environment variables:
 | `ACCESS_TOKEN_TTL_SECONDS` | backend | Access token lifetime (default 900) |
 | `REFRESH_TOKEN_TTL_DAYS` | backend | Refresh token lifetime (default 30) |
 | `SITE_URL` | backend | Public site origin used in email links (default `WEB_ORIGIN`) |
-| `EMAIL_SENDER_FUNCTION_NAME` | backend | Public Lambda function name that sends email jobs |
 | `GMAIL_USER` | public_lambda | Gmail address used as the SMTP sender |
 | `GMAIL_APP_PASSWORD` | public_lambda | Gmail app password for SMTP authentication |
 | `REKOGNITION_MIN_CONFIDENCE` | backend | Label confidence cutoff (default 75) |

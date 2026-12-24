@@ -176,7 +176,6 @@ describe('listing APIs with PostgreSQL/PostGIS', { skip: process.env.RUN_LISTING
   test('registration stays pending until email verification, then creates the verified account', async () => {
     const email = 'new-user@example.test';
     const password = 'correct horse battery staple';
-    const { sha256Hex } = require('../src/lib/tokens');
     const registered = await request('POST', '/auth/register', {
       email, password, displayName: 'New User',
     }, false);
@@ -189,20 +188,27 @@ describe('listing APIs with PostgreSQL/PostGIS', { skip: process.env.RUN_LISTING
       'SELECT id, token_hash FROM pending_registrations WHERE email=$1', [email],
     )).rows[0];
     assert.ok(pending.token_hash);
-    const job = (await db.query(
-      'SELECT user_id, pending_registration_id FROM email_jobs WHERE recipient_email=$1', [email],
-    )).rows[0];
-    assert.equal(job.user_id, null);
-    assert.equal(job.pending_registration_id, pending.id);
+    assert.equal((await db.query(
+      'SELECT count(*)::int AS count FROM email_jobs WHERE recipient_email=$1', [email],
+    )).rows[0].count, 0);
 
     const loginBefore = await request('POST', '/auth/login', { email, password }, false);
     assert.equal(loginBefore.status, 401);
     assert.equal(loginBefore.body.error.code, 'INVALID_CREDENTIALS');
 
-    await db.query('UPDATE pending_registrations SET token_hash=$2 WHERE id=$1', [
-      pending.id, sha256Hex('verify-token'),
-    ]);
-    const verified = await request('POST', '/auth/verify-email', { token: 'verify-token' }, false);
+    const prepared = await handler({
+      operation: 'email.prepare', email, purpose: 'email_verification',
+    });
+    const token = decodeURIComponent(prepared.job.text.match(/verify-email\?token=([^\s]+)/)[1]);
+    const job = (await db.query(
+      'SELECT user_id, pending_registration_id, status FROM email_jobs WHERE id=$1',
+      [prepared.job.jobId],
+    )).rows[0];
+    assert.equal(job.user_id, null);
+    assert.equal(job.pending_registration_id, pending.id);
+    assert.equal(job.status, 'queued');
+
+    const verified = await request('POST', '/auth/verify-email', { token }, false);
     assert.equal(verified.status, 204);
     assert.equal((await db.query('SELECT id FROM pending_registrations WHERE id=$1', [pending.id])).rows.length, 0);
     const created = (await db.query(
@@ -218,7 +224,7 @@ describe('listing APIs with PostgreSQL/PostGIS', { skip: process.env.RUN_LISTING
     const login = await request('POST', '/auth/login', { email, password }, false);
     assert.equal(login.status, 200);
     assert.ok(login.body.accessToken);
-    assert.equal((await request('POST', '/auth/verify-email', { token: 'verify-token' }, false)).status, 204);
+    assert.equal((await request('POST', '/auth/verify-email', { token }, false)).status, 204);
 
     const { hashPassword } = require('../src/lib/password');
     const unverified = (await db.query(
@@ -238,19 +244,15 @@ describe('listing APIs with PostgreSQL/PostGIS', { skip: process.env.RUN_LISTING
     assert.equal(blockedLogin.status, 403);
     assert.equal(blockedLogin.body.error.code, 'EMAIL_NOT_VERIFIED');
 
-    const legacyToken = 'legacy-verify-token';
-    await db.query(
-      `INSERT INTO one_time_tokens (id,user_id,purpose,token_hash,expires_at)
-       VALUES ($1,$2,'email_verification',$3,now()+interval '1 day')`,
-      [randomUUID(), unverified.id, sha256Hex(legacyToken)],
+    const preparedLegacy = await handler({
+      operation: 'email.prepare', email: 'legacy@example.test', purpose: 'email_verification',
+    });
+    const legacyToken = decodeURIComponent(
+      preparedLegacy.job.text.match(/verify-email\?token=([^\s]+)/)[1],
     );
-    const resend = await request('POST', '/auth/resend-verification', {
-      email: 'legacy@example.test',
-    }, false);
-    assert.equal(resend.status, 202);
     const legacyJob = (await db.query(
-      'SELECT user_id, pending_registration_id FROM email_jobs WHERE recipient_email=$1',
-      ['legacy@example.test'],
+      'SELECT user_id, pending_registration_id FROM email_jobs WHERE id=$1',
+      [preparedLegacy.job.jobId],
     )).rows[0];
     assert.equal(legacyJob.user_id, unverified.id);
     assert.equal(legacyJob.pending_registration_id, null);

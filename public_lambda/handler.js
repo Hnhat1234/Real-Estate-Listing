@@ -18,6 +18,8 @@ const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
 const uuidPattern = new RegExp(`^${UUID}$`);
 const imageKey = new RegExp(`^listings/${UUID}/${UUID}\\.(jpg|jpeg|png|webp)$`, 'i');
 const uploadRoute = /^POST (?:\/v1)?\/listings\/\{id\}\/images\/upload$/;
+const emailSendRoute = /^POST (?:\/v1)?\/emails\/send$/;
+const EMAIL_PURPOSES = ['email_verification', 'password_reset'];
 const imageRoutes = [
   uploadRoute,
   /^POST (?:\/v1)?\/listings\/\{id\}\/images$/,
@@ -307,6 +309,7 @@ function httpError(event, statusCode, code, message, headers = {}) {
 
 async function handleHttp(event, context) {
   const routeKey = event.routeKey || event.requestContext?.routeKey;
+  if (emailSendRoute.test(routeKey || '')) return handleEmailSend(event);
   if (!imageRoutes.some((route) => route.test(routeKey || ''))) {
     return httpError(event, 404, 'NOT_FOUND', 'Route not found.');
   }
@@ -421,6 +424,74 @@ async function processEmail(job) {
 
   if (status !== 'sent') console.error('Email delivery failed', error);
   return { ok: status === 'sent', jobId, status };
+}
+
+function readJsonBody(event) {
+  if (typeof event.body !== 'string' || event.body.trim().length === 0) {
+    throw requestError(400, 'VALIDATION_FAILED', 'Request body is required.');
+  }
+  const raw = event.isBase64Encoded
+    ? Buffer.from(event.body, 'base64').toString('utf8')
+    : event.body;
+  let body;
+  try {
+    body = JSON.parse(raw);
+  } catch {
+    throw requestError(400, 'VALIDATION_FAILED', 'Invalid JSON body.');
+  }
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    throw requestError(400, 'VALIDATION_FAILED', 'Request body must be an object.');
+  }
+  return body;
+}
+
+async function handleEmailSend(event) {
+  const http = {
+    ...event,
+    headers: {
+      ...event.headers,
+      'x-request-id': headerValue(event.headers, 'x-request-id') || event.requestContext?.requestId,
+    },
+  };
+  try {
+    const body = readJsonBody(event);
+    const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
+    const purpose = body.purpose;
+    if (!isValidEmail(email) || !EMAIL_PURPOSES.includes(purpose)) {
+      throw requestError(400, 'VALIDATION_FAILED', 'email and purpose are invalid.');
+    }
+
+    const prepared = await invokeDatabase({ operation: 'email.prepare', email, purpose });
+    const job = prepared?.job;
+    if (job) {
+      let status = 'sent';
+      let error = null;
+      try {
+        await sendEmail({ to: job.to, subject: job.subject, text: job.text, html: job.html });
+      } catch (err) {
+        status = 'failed';
+        error = String(err?.message || 'Email delivery failed.').slice(0, 1000);
+      }
+      try {
+        await invokeDatabase({ operation: 'email.complete', jobId: job.jobId, status, error });
+      } catch (err) {
+        console.error('Email job completion failed', err.name);
+      }
+      if (status !== 'sent') console.error('Email delivery failed', error);
+    }
+
+    return {
+      statusCode: 202,
+      headers: { ...withoutHeader(http.headers, 'content-length'), 'content-type': 'application/json' },
+      body: JSON.stringify({ message: 'If the account exists, an email has been sent.' }),
+    };
+  } catch (err) {
+    console.error('Email request failed', err.name);
+    if (err.httpStatus) {
+      return httpError(http, err.httpStatus, err.code || 'INTERNAL_ERROR', err.message);
+    }
+    return httpError(http, 500, 'INTERNAL_ERROR', 'Internal server error.');
+  }
 }
 
 async function handler(event, context) {

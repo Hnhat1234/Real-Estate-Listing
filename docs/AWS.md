@@ -12,8 +12,8 @@ Deploy the course project to AWS Learner Lab. Use `us-east-1` by default or `us-
 
 - Two AZs, one public and one private subnet per AZ. RDS subnet group spans both private subnets.
 - RDS is not publicly accessible. Security group ingress only from the Lambda security group on 5432.
-- API Gateway sends normal requests to the backend Lambda inside the VPC and routes image upload/object and processing requests to `public_lambda` outside it. Image routes include creating presigned upload URLs, completing uploads, deleting images, Admin image detail/moderation/reprocess, and S3 `ObjectCreated` events under `listings/`.
-- `public_lambda` is the only function that interacts with S3, Rekognition, and Gmail SMTP: it creates presigned upload URLs, checks/reads/deletes media objects, calls Rekognition, and sends queued verification/reset emails. It invokes the private backend through IAM to authenticate/authorize callers and to read or write database state. The backend performs database work only for these routes and needs no S3 Gateway Endpoint or NAT, which is why email jobs are dispatched to `public_lambda` after the private Lambda persists them.
+- API Gateway sends normal requests to the backend Lambda inside the VPC and routes image upload/object and processing requests plus `POST /emails/send` to `public_lambda` outside it. Public worker routes include creating presigned upload URLs, completing uploads, deleting images, Admin image detail/moderation/reprocess, email delivery, and S3 `ObjectCreated` events under `listings/`.
+- `public_lambda` is the only function that interacts with S3, Rekognition, and Gmail SMTP: it creates presigned upload URLs, checks/reads/deletes media objects, calls Rekognition, and sends verification/reset emails. It invokes the private backend through IAM to authenticate/authorize callers, read or write database state, prepare email jobs, and record email completion. The backend performs database work only for these routes and needs no S3 Gateway Endpoint or NAT; the browser triggers email delivery through the public route so the private Lambda never invokes `public_lambda`.
 - CloudFront serves the web and image buckets and fronts API Gateway.
 
 ## Services
@@ -26,7 +26,7 @@ Deploy the course project to AWS Learner Lab. Use `us-east-1` by default or `us-
 | **API Gateway** | HTTP API, stage `v1`, Lambda authorizer, per-route throttling | CORS restricted to the site origin |
 | **Lambda — authorizer** | Node.js `nodejs22.x`, 256 MB, 2 s timeout, result cache 300 s | Verifies HS256 JWTs outside the VPC |
 | **Lambda — API** | Node.js `nodejs22.x`, 512 MB, 10 s timeout, esbuild bundle | Handles auth, listing/search/admin REST routes and all database reads/writes; no S3 or Rekognition access |
-| **Lambda — public worker** | Node.js `nodejs22.x`, outside the project VPC. Receives the image upload/object and processing routes, S3 `ObjectCreated` for `listings/`, and `email.send` jobs | Only function with S3, Rekognition, and Gmail SMTP access; invokes the private backend for authentication, authorization, database work, and `email.complete` |
+| **Lambda — public worker** | Node.js `nodejs22.x`, outside the project VPC. Receives the image upload/object and processing routes, `POST /emails/send`, S3 `ObjectCreated` for `listings/`, and `email.send` jobs | Only function with S3, Rekognition, and Gmail SMTP access; invokes the private backend for authentication, authorization, database work, `email.prepare`, and `email.complete` |
 | **Rekognition** | `DetectLabels` (MaxLabels 20), `DetectModerationLabels` | Called by `public_lambda` |
 | **RDS** | PostgreSQL 16, `db.t4g.micro` dev / `db.t4g.medium` prod, Multi-AZ in prod, 7-day PITR | `postgis`, `pg_trgm` extensions |
 | **Secrets Manager** | Database credentials and the JWT signing key | Backend/authorizer Lambdas read credentials at runtime; `public_lambda` needs no database credentials |
@@ -59,7 +59,7 @@ Stack dependencies: `NetworkStack` → `DataStack` → `ApiStack`; `AuthStack` a
 4. API Gateway invokes the **authorizer Lambda**, which verifies the signature, `iss`, `aud`, and `exp` using the signing key from Secrets Manager and returns `{ userId, role, sid, ver }`.
 5. The API Lambda loads the user and rejects stale tokens (`ver !== token_version`) or disabled accounts.
 6. `POST /auth/refresh` rotates the refresh token and issues a new access token; reuse of a rotated token revokes the family.
-7. Registration, password reset, email verification, and resend-verification write an `email_jobs` row in RDS; the API Lambda invokes `public_lambda` asynchronously, which sends the email through Gmail SMTP and reports completion back through the `email.complete` IAM operation.
+7. Registration creates the pending row in RDS; the browser then calls `POST /emails/send` (routed to `public_lambda`), which invokes the backend `email.prepare` IAM operation to create the token and `email_jobs` row, sends the email through Gmail SMTP, and reports completion back through the `email.complete` IAM operation.
 
 ### Upload and labeling
 
@@ -84,7 +84,7 @@ For Learner Lab, use the supplied roles and verify their permissions before depl
 | Role | Permissions |
 | --- | --- |
 | Authorizer Lambda | `secretsmanager:GetSecretValue` for the JWT signing secret, logs scoped to its log group, `xray:PutTraceSegments` |
-| API Lambda | Access to the private RDS endpoint (database credentials from env or Secrets Manager), Secrets Manager read for the JWT secret, `lambda:InvokeFunction` on the public worker for email jobs, logs, X-Ray. No S3 or Rekognition permissions. |
+| API Lambda | Access to the private RDS endpoint (database credentials from env or Secrets Manager), Secrets Manager read for the JWT secret, logs, X-Ray. No S3, Rekognition, Gmail, or outbound Lambda invoke permissions. |
 | Public worker Lambda | `s3:PutObject` on media `listings/*` (presign), `s3:GetObject` and `s3:GetObjectVersion` on media `listings/*`, `s3:DeleteObject` on media `listings/*`, `rekognition:DetectLabels`, `rekognition:DetectModerationLabels`, `lambda:InvokeFunction` on the backend and itself, logs, X-Ray |
 | GitHub Actions | OIDC trust to a deploy role: `cloudformation:*`, `s3:*` on CDK staging bucket, `iam:PassRole` limited to CDK roles |
 | CloudFront | OAC read on the web bucket only |

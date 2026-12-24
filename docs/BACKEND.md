@@ -65,8 +65,8 @@ backend/
 │       │   ├── images-service.js # Image review, decisions, and reprocessing
 │       │   └── validation.js # User IDs, filters, cursor, and mutation payloads
 │       ├── auth/
-│       │   └── routes.js     # /auth/register, login, refresh, logout, forgot-password,
-│       │                     # reset-password, verify-email, resend-verification, and GET /me
+│       │   └── routes.js     # /auth/register, login, refresh, logout, reset-password,
+│       │                     # verify-email, and GET /me
 │       ├── locations/
 │       │   ├── routes.js     # Public location autocomplete
 │       │   ├── service.js    # Lookup search, ranking, and coordinate projection
@@ -98,7 +98,7 @@ Notes:
 
 - Admin account, listing, and image administration and location suggestions are implemented. Curated location data still needs to be imported.
 - Auth routes contain handlers directly. Listing services separate listing management, search, and images; shared lookups and serializers avoid duplicate SQL projections and response mapping. Existing callers use `service.js` as the public entry point.
-- `lambda.js` is the private API Lambda entry (auth, listing/search/admin APIs, and database work), including the `email.complete` IAM operation. `public_lambda/handler.js` handles the image upload/object and processing routes, S3 events, and `email.send` jobs; it is the only function that interacts with S3, Rekognition, and Gmail SMTP. `migrate.js` is the migration Lambda entry.
+- `lambda.js` is the private API Lambda entry (auth, listing/search/admin APIs, and database work), including the `email.prepare` and `email.complete` IAM operations. `public_lambda/handler.js` handles the image upload/object and processing routes, `POST /emails/send`, S3 events, and `email.send` jobs; it is the only function that interacts with S3, Rekognition, and Gmail SMTP. `migrate.js` is the migration Lambda entry.
 - The database connection is a module-scoped `pg.Pool` (max 1) connecting directly to the private RDS PostgreSQL/PostGIS endpoint using env credentials; no RDS Proxy is used.
 
 ## Guest — Public APIs
@@ -109,12 +109,11 @@ Authenticated roles can also use these public APIs.
 | --- | --- | --- | --- |
 | `GET /listings` | Browse and search by `q`, `lat/lng/radiusKm` or `bbox`, price with `currency`, area, property type, sort, and pagination. | `200` listing summaries and `nextCursor` | ☑ Implemented · FE_09/10 |
 | `GET /listings/{id}` | View listing information, images, and labels. | `200`, or `404` for an inaccessible listing | ☑ Implemented · FE_11 |
-| `POST /auth/register` | Register with `email`, `password`, and `displayName`. | `202` message; verification email queued | ☑ Implemented · FE_01 |
+| `POST /auth/register` | Register with `email`, `password`, and `displayName`. | `202` message; pending registration created | ☑ Implemented · FE_01 |
 | `POST /auth/login` | Log in with `email` and `password`. | `200` account and tokens | ☑ Implemented · FE_02 |
-| `POST /auth/forgot-password` | Request a password reset using `email`. | `202` generic message | ☑ Implemented · FE_05 |
 | `POST /auth/reset-password` | Reset the password with `token` and `newPassword`. | `204` | ☑ Implemented · FE_06 |
 | `POST /auth/verify-email` | Verify the account using an email verification `token`. | `204` | ☑ Implemented · FE_07 |
-| `POST /auth/resend-verification` | Request another verification email using `email`. | `202` generic message | ☑ Implemented · FE_07 |
+| `POST /emails/send` | Trigger a verification or password-reset email using `email` and `purpose` (public worker route). | `202` generic message | ☑ Implemented · FE_01/05/07 |
 | `GET /locations/suggest` | Find locations by `q`, bounded by `limit`. | `200` locations and coordinates | ☑ Implemented · FE_12 |
 
 Location suggestions use the existing `locations` table and return `{ data: [{ city, state, country, lat, lng }] }`. The limit accepts 1-20, defaults to 10, and returns at most that many results. The repository does not include a location dataset or import script yet; an empty table returns an empty list. Coordinates selected on a map can also be used for radius search.
@@ -130,15 +129,15 @@ Location suggestions use the existing `locations` table and return `{ data: [{ c
 - **Flow:**
   1. Guest opens `/register` and submits `email`, `password`, and `displayName`.
   2. Client validates the fields and calls `POST /auth/register`.
-  3. Server normalizes email, checks password rules (12–128 chars, not equal to email/display name), hashes the password with scrypt, and creates or replaces a `pending_registrations` row with the password hash, display name, token hash, and 24-hour expiry. No `users` row is written.
-  4. Server stores an `email_jobs` row and invokes the public Lambda asynchronously to send `{SITE_URL}/verify-email?token=...`; it does not create a session.
+  3. Server normalizes email, checks password rules (12–128 chars, not equal to email/display name), hashes the password with scrypt, and creates or replaces a `pending_registrations` row with the password hash, display name, placeholder token hash, and 24-hour expiry. No `users` row is written and no email job is created yet.
+  4. Client calls the public `/emails/send` route with `{ email, purpose: "email_verification" }`; the public worker invokes the backend `email.prepare` operation, which generates the verification token/token hash and `email_jobs` row, then sends `{SITE_URL}/verify-email?token=...` through Gmail SMTP.
   5. Server returns `202` with `{ message: "Check your email to verify your account." }`; the client shows the verification notice and links to `/login`.
   6. The account is created in `users` with `email_verified_at` set only when `POST /auth/verify-email` succeeds.
 - **Exception Flow:**
   - Invalid/missing/unknown fields, invalid email, bad password length, or password equal to email/display name → `400 VALIDATION_FAILED` with field details.
   - Existing registered account email → `409 EMAIL_ALREADY_REGISTERED`. A still-pending email is replaced rather than rejected.
-  - When `EMAIL_SENDER_FUNCTION_NAME` is not configured, non-production environments log the token instead of sending, and the job is marked failed; missing sender configuration does not fail registration.
-  - Database, token-signing, or email-dispatch failure → the registration response is unaffected by email delivery failures; database or token-signing failures return `500 INTERNAL_ERROR`.
+  - Email delivery failure does not fail registration; the client can retry through `POST /emails/send`.
+  - Database or token-signing failure → `500 INTERNAL_ERROR`.
 
 ### FE_02 — Login
 
@@ -158,7 +157,7 @@ Location suggestions use the existing `locations` table and return `{ data: [{ c
   - Unknown email or wrong password → `401 INVALID_CREDENTIALS` (unknown email still runs a dummy scrypt verification so timing does not reveal account existence).
   - Five failed logins within 15 minutes → account is locked for 15 minutes; while locked → `429 ACCOUNT_LOCKED`. The attempt that triggers the lock still returns `401 INVALID_CREDENTIALS`.
   - Disabled account → `403 ACCOUNT_DISABLED` after password verification.
-  - Unverified account → `403 EMAIL_NOT_VERIFIED` after password verification; the login page offers resend-verification.
+  - Unverified account → `403 EMAIL_NOT_VERIFIED` after password verification; the login page offers to resend the verification email through `POST /emails/send`.
   - Invalid body fields → `400 VALIDATION_FAILED`.
   - Database failure → `500 INTERNAL_ERROR`.
 
@@ -172,13 +171,12 @@ Location suggestions use the existing `locations` table and return `{ data: [{ c
 - **Depend on:** FE_01 (account existence), `one_time_tokens` table
 - **Flow:**
   1. Guest opens `/forgot-password` and submits email.
-  2. Client calls `POST /auth/forgot-password` with the normalized email.
-  3. If the account exists and has fewer than 3 `password_reset` tokens created in the last hour, server creates a 1-hour single-use reset token (SHA-256 hash stored) and an `email_jobs` row, then queues `{SITE_URL}/reset-password?token=...` through the public Lambda.
-  4. Server always returns `202` with a generic message; UI shows "If the account exists, a reset link has been sent."
+  2. Client calls the public `/emails/send` route with `{ email, purpose: "password_reset" }`.
+  3. The public worker invokes backend `email.prepare`, which (if the account exists and has fewer than 3 non-failed `password_reset` emails in the last hour) creates a 1-hour single-use reset token (SHA-256 hash stored) and an `email_jobs` row, then sends `{SITE_URL}/reset-password?token=...` through Gmail SMTP.
+  4. The route always returns `202` with a generic message; UI shows "If the account exists, a reset link has been sent."
 - **Exception Flow:**
   - Invalid email/body → `400 VALIDATION_FAILED`.
   - Unknown email or rate limit reached (3 per hour) → no token is created but response is still `202` to prevent account enumeration.
-  - When `EMAIL_SENDER_FUNCTION_NAME` is not configured, non-production environments log the reset token for development, and the job is marked failed.
   - Database failure → `500 INTERNAL_ERROR`.
 
 ### FE_06 — Reset password
@@ -215,13 +213,13 @@ Location suggestions use the existing `locations` table and return `{ data: [{ c
   3. For a pending registration, in one transaction the server inserts the `users` row with `email_verified_at = now()`, copies the consumed token into `one_time_tokens` for idempotency, links email jobs to the new user, and deletes the pending row.
   4. Server returns `204`; profile displays `emailVerified: true`.
   5. After verification, the account can log in and use protected APIs.
-  6. Resend: `POST /auth/resend-verification` accepts `{ email }` and always returns `202`; a pending registration or active unverified account receives a fresh 24-hour token and email job, limited to 3 verification emails per hour.
+  6. Resend: the client calls `POST /emails/send` with `{ email, purpose: "email_verification" }` and always receives `202`; a pending registration or active unverified account receives a fresh 24-hour token and email job, limited to 3 non-failed verification emails per hour.
 - **Exception Flow:**
   - Missing/invalid token → `400 VALIDATION_FAILED` (`Invalid verification token.`).
   - Expired token → `400 VALIDATION_FAILED` (`Verification token has expired.`).
   - Already-used token → `204` (idempotent).
   - Another account registers the same email before verification completes → `409 EMAIL_ALREADY_REGISTERED`.
-  - Email delivery is queued through the public Lambda and falls back to logging the token in non-production when `EMAIL_SENDER_FUNCTION_NAME` is unset.
+  - Email delivery failures through the public worker leave the job failed, which does not consume the rate limit.
   - Database failure → `500 INTERNAL_ERROR`.
 
 ### FE_09 — View estate listings
@@ -676,7 +674,7 @@ System entry points for event triggers and deployment
 
 ### Email and account completion
 
-Registration, password recovery, password reset, email verification, and resend-verification APIs store `email_jobs` rows in the private database. Registration jobs reference `pending_registrations` until verification moves them to the new `user_id`; email-change jobs reference the existing `user_id`. The private Lambda invokes the public Lambda asynchronously with `{ operation: "email.send", jobId, to, subject, text, html }`; the public Lambda sends through Gmail SMTP using `GMAIL_USER` and `GMAIL_APP_PASSWORD` and reports `{ operation: "email.complete", jobId, status, error }` back to the private Lambda to update job state. Email links target `{SITE_URL}/verify-email?token=...` and `{SITE_URL}/reset-password?token=...`. When `EMAIL_SENDER_FUNCTION_NAME` is unset, non-production environments log tokens and mark the job failed. Raw tokens are never stored in `email_jobs`; they are passed in the asynchronous invocation payload while only SHA-256 hashes live in `pending_registrations`/`one_time_tokens`.
+The browser triggers email delivery through the public `POST /emails/send` route with `{ email, purpose }`, routed by API Gateway to `public_lambda` so the private backend never has to call the public worker. The public worker invokes the backend `email.prepare` IAM operation, which validates account/pending state, enforces the 3-per-hour non-failed limit, generates the verification or reset token, stores only its SHA-256 hash in `pending_registrations`/`one_time_tokens`, inserts the `email_jobs` row, and returns `{ job: { jobId, to, subject, text, html } }` server-to-server. The public worker sends through Gmail SMTP using `GMAIL_USER` and `GMAIL_APP_PASSWORD` and reports `{ operation: "email.complete", jobId, status, error }` back to the private Lambda to update job state. Email links target `{SITE_URL}/verify-email?token=...` and `{SITE_URL}/reset-password?token=...`. Raw tokens are never stored in `email_jobs` or returned to the browser.
 
 ### Proposed implementation order
 
@@ -730,11 +728,10 @@ Registration, password recovery, password reset, email verification, and resend-
 | `MODERATION_MIN_CONFIDENCE` | `60` |
 | `MODERATION_BLOCK_THRESHOLD` | `80` |
 | `SITE_URL` | Public site origin for email links (defaults to `WEB_ORIGIN`) |
-| `EMAIL_SENDER_FUNCTION_NAME` | Public Lambda function name invoked to send email jobs (private backend) |
 | `GMAIL_USER` | Gmail SMTP sender account (public Lambda) |
 | `GMAIL_APP_PASSWORD` | Gmail SMTP app password (public Lambda) |
 
-The database pool uses its configured `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, and `DB_PASSWORD`. `DB_SSL` controls TLS and enables it automatically for `*.rds.amazonaws.com` hosts. The browser uploads to the private media bucket with a presigned PUT URL generated by `public_lambda`. `public_lambda` is the only function that interacts with S3 and Rekognition, invokes the backend for authentication, authorization, and database work, sends email jobs through Gmail SMTP, and handles S3 `ObjectCreated` events under `listings/`.
+The database pool uses its configured `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, and `DB_PASSWORD`. `DB_SSL` controls TLS and enables it automatically for `*.rds.amazonaws.com` hosts. The browser uploads to the private media bucket with a presigned PUT URL generated by `public_lambda`. `public_lambda` is the only function that interacts with S3 and Rekognition, invokes the backend for authentication, authorization, and database work, sends email jobs through Gmail SMTP via `POST /emails/send`, and handles S3 `ObjectCreated` events under `listings/`.
 
 ### Database migrations
 

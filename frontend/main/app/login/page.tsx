@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";
 import { ApiError } from "@/lib/api";
-import { resendVerification } from "@/lib/auth";
+import { sendEmail } from "@/lib/auth";
 import { useAuth } from "@/lib/auth-context";
 import { validateLoginName } from "@/lib/validation";
 import {
@@ -86,7 +86,7 @@ export default function LoginPage() {
     setResendError(null);
     setResending(true);
     try {
-      await resendVerification(unverifiedEmail);
+      await sendEmail(unverifiedEmail, "email_verification");
       setResendMessage("If the account exists, a verification email has been sent.");
     } catch (err) {
       setResendError(err instanceof ApiError ? err.message : "Something went wrong. Please try again.");

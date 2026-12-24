@@ -145,7 +145,8 @@ POST|/listings/{id}/images/{imageId}/complete
 DELETE|/listings/{id}/images/{imageId}
 GET|/admin/images/{imageId}
 PATCH|/admin/images/{imageId}/moderation
-POST|/admin/images/{imageId}/reprocess'
+POST|/admin/images/{imageId}/reprocess
+POST|/emails/send'
 
 image_integration=""
 if [[ -n "$image_arn" ]]; then
