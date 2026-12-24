@@ -159,6 +159,7 @@ Hash-named assets get long cache headers; `index.html` and the SPA fallback get 
 | --- | --- | --- |
 | `NEXT_PUBLIC_API_URL` | yes | API base including `/v1` |
 | `NEXT_PUBLIC_MAP_TILE_URL` | yes | Tile template |
+| `NEXT_PUBLIC_GOOGLE_MAPS_API_KEY` | yes | Google Maps API key (Maps JavaScript + Embed APIs) |
 | `NEXT_PUBLIC_SITE_URL` | yes | Canonical URL for metadata |
 
 All are public by definition; no secrets exist in the frontend. Password policy constants (minimum length, reset link expiry) are rendered from the API error responses or a small `/health`-style config response, not duplicated as env vars.

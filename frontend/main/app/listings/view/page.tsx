@@ -9,6 +9,8 @@ import { formatAddress, formatPrice } from "@/lib/format";
 import { alertErrorClass } from "@/lib/ui";
 import type { ListingDetail } from "@/lib/types";
 
+const GOOGLE_MAPS_API_KEY = process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY ?? "";
+
 function ListingDetailContent() {
   const searchParams = useSearchParams();
   const id = searchParams.get("id") ?? "";
@@ -188,6 +190,22 @@ function ListingDetailContent() {
               {formatAddress(listing.address)}
             </p>
           </section>
+
+          {GOOGLE_MAPS_API_KEY && (
+            <section className="flex flex-col gap-3">
+              <h2 className="text-base font-semibold text-ink">Map</h2>
+              <div className="aspect-[16/9] overflow-hidden rounded-lg border border-line bg-wash">
+                <iframe
+                  title={`Map showing ${listing.title}`}
+                  src={`https://www.google.com/maps/embed/v1/place?key=${GOOGLE_MAPS_API_KEY}&q=${listing.location.lat},${listing.location.lng}`}
+                  loading="lazy"
+                  referrerPolicy="no-referrer-when-downgrade"
+                  allowFullScreen
+                  className="h-full w-full border-0"
+                />
+              </div>
+            </section>
+          )}
         </article>
 
         {listing.agent && (

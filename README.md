@@ -86,6 +86,7 @@ Environment variables:
 | --- | --- | --- |
 | `NEXT_PUBLIC_API_URL` | frontend | API Gateway base URL |
 | `NEXT_PUBLIC_MAP_TILE_URL` | frontend | Map tile source |
+| `NEXT_PUBLIC_GOOGLE_MAPS_API_KEY` | frontend | Google Maps API key (Maps JavaScript + Embed APIs) |
 | `DB_HOST` / `DB_NAME` / `DB_USER` | backend | Local PostgreSQL or the private RDS instance endpoint. Load the DB user and password from Secrets Manager for deployed Lambdas. |
 | `MEDIA_BUCKET` | backend | Media bucket name |
 | `AUTH_JWT_SECRET` | backend | Local-only signing key; deployed value comes from Secrets Manager |
