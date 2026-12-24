@@ -69,6 +69,7 @@ All other routes use the private backend Lambda inside the VPC. The public image
 | `POST` | `/auth/forgot-password` | none | Request a password-reset token |
 | `POST` | `/auth/reset-password` | none | Set a new password with a reset token |
 | `POST` | `/auth/verify-email` | none | Confirm an email address with a token |
+| `POST` | `/auth/resend-verification` | none | Request another verification email |
 | `GET` | `/listings` | none | Search published listings |
 | `GET` | `/listings/{id}` | none | Listing detail with images + labels |
 | `GET` | `/locations/suggest` | none | Location autocomplete |
@@ -211,7 +212,7 @@ All auth endpoints return the standard error envelope on failure. Auth responses
 - Email is normalized to lowercase and must be unique (`409 EMAIL_ALREADY_REGISTERED`).
 - Password: 12–128 characters; rejected if it equals the email or display name.
 - Creates a `user` with `role: "user"`. Promote to `agent` via the admin API or a seed script.
-- Sends a verification email (24-hour token) when SES is configured. Verification is not required to log in in the MVP; `emailVerified` is informational.
+- Creates an `email_jobs` row and queues a verification email (24-hour token) for the public Lambda, which sends it through Gmail SMTP. When `EMAIL_SENDER_FUNCTION_NAME` is not configured, non-production environments log the token instead. Verification is not required to log in in the MVP; `emailVerified` is informational.
 - Returns `201` with the auth response.
 
 ### `POST /auth/login`
@@ -258,7 +259,7 @@ Always returns `202` with a generic message, whether or not the email exists, to
 { "message": "If the account exists, a reset link has been sent." }
 ```
 
-Generates a single-use token (1-hour expiry, SHA-256 hashed at rest) and emails it as `{SITE_URL}/reset-password?token=...`. Rate limit: 3 requests per email per hour.
+Generates a single-use token (1-hour expiry, SHA-256 hashed at rest), stores an `email_jobs` row, and emails it as `{SITE_URL}/reset-password?token=...` through the public Lambda (Gmail SMTP). When `EMAIL_SENDER_FUNCTION_NAME` is not configured, non-production environments log the token instead. Rate limit: 3 requests per email per hour.
 
 ### `POST /auth/reset-password`
 
@@ -275,7 +276,21 @@ Generates a single-use token (1-hour expiry, SHA-256 hashed at rest) and emails 
 { "token": "v3rify..." }
 ```
 
-Sets `email_verified_at`, consumes the token, returns `204`. Re-verifying an already-used token returns `204` (idempotent).
+Sets `email_verified_at`, consumes the token, returns `204`. Re-verifying an already-used token returns `204` (idempotent). The verification email links to `{SITE_URL}/verify-email?token=...`.
+
+### `POST /auth/resend-verification`
+
+```json
+{ "email": "agent@example.com" }
+```
+
+Always returns `202` with a generic message, whether or not the email exists, to prevent account enumeration:
+
+```json
+{ "message": "If the account exists, a verification email has been sent." }
+```
+
+If the account exists, is active, and is not yet verified, creates a 24-hour `email_verification` token and an `email_jobs` row and sends `{SITE_URL}/verify-email?token=...`. Rate limit: 3 `email_verification` tokens per user per hour; exceeding it returns the same `202` without creating a token.
 
 ## `GET /listings`
 
@@ -454,6 +469,7 @@ Every route uses a Lambda proxy integration (`AWS_PROXY`, payload format `2.0`).
 | `POST` | `/auth/forgot-password` | none | — | — | `{ email }` |
 | `POST` | `/auth/reset-password` | none | — | — | `{ token, newPassword }` |
 | `POST` | `/auth/verify-email` | none | — | — | `{ token }` |
+| `POST` | `/auth/resend-verification` | none | — | — | `{ email }` |
 | `GET` | `/listings` | none | — | filters, `sort`, `cursor`, `limit` | — |
 | `GET` | `/listings/{id}` | none | `id` | — | — |
 | `GET` | `/locations/suggest` | none | — | `q`, `limit` | — |
@@ -533,6 +549,7 @@ The handler returns a proxy response; there are no mapping templates:
 | `POST` | `/auth/forgot-password` | `202` | `400` |
 | `POST` | `/auth/reset-password` | `204` | `400` |
 | `POST` | `/auth/verify-email` | `204` | `400` |
+| `POST` | `/auth/resend-verification` | `202` | `400` |
 | `GET` | `/listings` | `200` | `400` |
 | `GET` | `/listings/{id}` | `200` | `404` |
 | `GET` | `/locations/suggest` | `200` | `400` |
@@ -564,6 +581,7 @@ JSON Schema draft-04 (the format used by API Gateway REST API models), one self-
 | `POST /auth/forgot-password` | `ForgotPasswordRequest` |
 | `POST /auth/reset-password` | `ResetPasswordRequest` |
 | `POST /auth/verify-email` | `VerifyEmailRequest` |
+| `POST /auth/resend-verification` | `ResendVerificationRequest` |
 | `POST /listings` | `CreateListingRequest` |
 | `PATCH /listings/{id}` | `UpdateListingRequest` |
 | `POST /listings/{id}/images` | `CreateImageUploadRequest` |
@@ -676,6 +694,21 @@ JSON Schema draft-04 (the format used by API Gateway REST API models), one self-
   "required": ["token"],
   "properties": {
     "token": { "type": "string", "minLength": 1 }
+  }
+}
+```
+
+### ResendVerificationRequest
+
+```json
+{
+  "$schema": "http://json-schema.org/draft-04/schema#",
+  "title": "ResendVerificationRequest",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["email"],
+  "properties": {
+    "email": { "type": "string", "format": "email", "maxLength": 254 }
   }
 }
 ```

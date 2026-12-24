@@ -2,6 +2,7 @@ const serverless = require('serverless-http');
 const app = require('./app');
 const { runImageRequest } = require('./src/lib/image-request');
 const { prepareAnalysis, applyAnalysis } = require('./src/lib/image-processing');
+const { completeEmailJob } = require('./src/lib/email-jobs');
 
 const baseHandler = serverless(app);
 
@@ -35,6 +36,7 @@ module.exports.handler = async (event, context) => {
   if (!event?.version && !event?.httpMethod) {
     if (event?.operation === 'image.prepare') return prepareAnalysis(event);
     if (event?.operation === 'image.apply') return applyAnalysis(event);
+    if (event?.operation === 'email.complete') return completeEmailJob(event);
   }
   return baseHandler(stripStagePrefix(event), context);
 };

@@ -39,6 +39,10 @@ function getConfig() {
       maxImageBytes: Math.min(Number(process.env.MAX_IMAGE_BYTES || 5242880), 5242880),
       maxImagesPerListing: Number(process.env.MAX_IMAGES_PER_LISTING || 30),
     },
+    email: {
+      senderFunctionName: process.env.EMAIL_SENDER_FUNCTION_NAME,
+      siteUrl: process.env.SITE_URL || process.env.WEB_ORIGIN || 'http://localhost:3000',
+    },
     webOrigin: process.env.WEB_ORIGIN || 'http://localhost:3000',
     nodeEnv: process.env.NODE_ENV || 'development',
   };

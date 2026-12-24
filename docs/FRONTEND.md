@@ -28,6 +28,7 @@ If dynamic-page SEO becomes a requirement, move to OpenNext on Lambda + CloudFro
 | `/register` | static | Account creation form |
 | `/forgot-password` | static | Request a reset link |
 | `/reset-password` | static | Set a new password using `?token=` |
+| `/verify-email` | static | Confirm an email address using `?token=` |
 | `/dashboard` | client-guarded | Owner's listings |
 | `/dashboard/listings/new` | client-guarded | Create form |
 | `/dashboard/listings/[id]/edit` | client-guarded | Edit form + image manager |
@@ -88,6 +89,7 @@ frontend/
 - `RequireRole` wraps dashboard routes; role comes from the `user` object returned by the API, not from decoded token claims. The UI hides create/edit actions for `user`, but the API is authoritative.
 - There are no cookies, so no CSRF token is needed; state-changing requests still validate `Origin` server-side.
 - `/reset-password` reads the token from the query string, submits it with the new password, then sends the user to `/login`.
+- `/verify-email` reads the token from the query string and submits it to `POST /auth/verify-email`.
 
 ## Listing form and image upload
 
