@@ -44,6 +44,7 @@ async function initAdmin({ pool = getPool(), env = process.env, log = console.lo
       await client.query(
         `UPDATE users
          SET role = 'admin', status = 'active', password_hash = $2,
+             email_verified_at = COALESCE(email_verified_at, now()),
              token_version = token_version + 1, updated_at = now()
          WHERE id = $1`,
         [existing.id, passwordHash],

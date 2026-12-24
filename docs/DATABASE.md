@@ -127,6 +127,7 @@ CREATE UNIQUE INDEX users_email_lower_idx ON users (lower(email));
 - `failed_login_count` and `locked_until` implement the login lockout. They are reset on a successful login.
 - `role` is application-managed (no external identity provider); promote with the admin API or the seed script.
 - `status='disabled'` blocks login and protected routes without deleting the account or its listings.
+- `email_verified_at` gates login, token refresh, and protected routes; unverified accounts receive `403 EMAIL_NOT_VERIFIED`. Changing the email through `PATCH /me` clears this value, increments `token_version`, and revokes refresh tokens.
 
 ### `refresh_tokens`
 

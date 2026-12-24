@@ -32,6 +32,7 @@ function SettingsContent() {
   const [passwordSubmitting, setPasswordSubmitting] = useState(false);
 
   if (!user) return null;
+  const currentEmail = user.email;
 
   async function handleProfileSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -55,6 +56,11 @@ function SettingsContent() {
         displayName: displayName.trim(),
         email: email.trim().toLowerCase(),
       });
+      if (updated.email !== currentEmail) {
+        await logout();
+        router.replace("/login");
+        return;
+      }
       setDisplayName(updated.displayName ?? "");
       setEmail(updated.email);
       setProfileSaved(true);

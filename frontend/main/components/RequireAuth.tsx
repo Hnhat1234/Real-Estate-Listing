@@ -10,14 +10,14 @@ export function RequireAuth({ children }: { children: ReactNode }) {
   const router = useRouter();
 
   useEffect(() => {
-    if (status === "anonymous") {
+    if (status === "anonymous" || (status === "authenticated" && user && !user.emailVerified)) {
       const returnTo =
         typeof window !== "undefined"
           ? `${window.location.pathname}${window.location.search}`
           : "/dashboard";
       router.replace(`/login?returnTo=${encodeURIComponent(returnTo)}`);
     }
-  }, [status, router]);
+  }, [status, user, router]);
 
   if (status === "loading") {
     return (
@@ -35,7 +35,7 @@ export function RequireRole({ roles, children }: { roles: UserRole[]; children: 
   const router = useRouter();
 
   useEffect(() => {
-    if (status === "anonymous") {
+    if (status === "anonymous" || (status === "authenticated" && user && !user.emailVerified)) {
       router.replace("/login?returnTo=%2Fdashboard");
     } else if (status === "authenticated" && user && !roles.includes(user.role)) {
       router.replace("/profile");

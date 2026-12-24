@@ -1,13 +1,13 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";
 import { ApiError } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
 import { validateDisplayName, validateEmail, validateNewPassword } from "@/lib/validation";
 import {
   alertErrorClass,
+  alertSuccessClass,
   buttonPrimary,
   hintClass,
   inputClass,
@@ -21,13 +21,13 @@ interface FieldErrors {
 }
 
 export default function RegisterPage() {
-  const router = useRouter();
   const { register } = useAuth();
   const [displayName, setDisplayName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [errors, setErrors] = useState<FieldErrors>({});
   const [formError, setFormError] = useState<string | null>(null);
+  const [registered, setRegistered] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
@@ -53,7 +53,7 @@ export default function RegisterPage() {
     setSubmitting(true);
     try {
       await register(email.trim().toLowerCase(), password, displayName.trim());
-      router.replace("/dashboard");
+      setRegistered(true);
     } catch (err) {
       if (err instanceof ApiError) {
         if (err.code === "EMAIL_ALREADY_REGISTERED") {
@@ -75,90 +75,103 @@ export default function RegisterPage() {
         Create an account
       </h1>
 
-      <form onSubmit={handleSubmit} noValidate className="flex flex-col gap-5">
-        <div className="flex flex-col gap-1.5">
-          <label htmlFor="displayName" className={labelClass}>
-            Display name
-          </label>
-          <input
-            id="displayName"
-            type="text"
-            autoComplete="name"
-            value={displayName}
-            onChange={(event) => setDisplayName(event.target.value)}
-            aria-invalid={Boolean(errors.displayName)}
-            aria-describedby={errors.displayName ? "displayName-error" : undefined}
-            className={inputClass}
-          />
-          {errors.displayName && (
-            <p id="displayName-error" className="text-sm text-danger">
-              {errors.displayName}
-            </p>
-          )}
-        </div>
-
-        <div className="flex flex-col gap-1.5">
-          <label htmlFor="email" className={labelClass}>
-            Email
-          </label>
-          <input
-            id="email"
-            type="email"
-            autoComplete="email"
-            value={email}
-            onChange={(event) => setEmail(event.target.value)}
-            aria-invalid={Boolean(errors.email)}
-            aria-describedby={errors.email ? "email-error" : undefined}
-            className={inputClass}
-          />
-          {errors.email && (
-            <p id="email-error" className="text-sm text-danger">
-              {errors.email}
-            </p>
-          )}
-        </div>
-
-        <div className="flex flex-col gap-1.5">
-          <label htmlFor="password" className={labelClass}>
-            Password
-          </label>
-          <input
-            id="password"
-            type="password"
-            autoComplete="new-password"
-            value={password}
-            onChange={(event) => setPassword(event.target.value)}
-            aria-invalid={Boolean(errors.password)}
-            aria-describedby={errors.password ? "password-error" : "password-hint"}
-            className={inputClass}
-          />
-          <p id="password-hint" className={hintClass}>
-            At least 12 characters.
+      {registered ? (
+        <div className="flex flex-col gap-4">
+          <p role="status" className={alertSuccessClass}>
+            Check your email to verify your account before logging in.
           </p>
-          {errors.password && (
-            <p id="password-error" className="text-sm text-danger">
-              {errors.password}
-            </p>
-          )}
+          <Link href="/login" className="text-sm text-accent underline-offset-4 hover:underline">
+            Go to login
+          </Link>
         </div>
+      ) : (
+        <>
+          <form onSubmit={handleSubmit} noValidate className="flex flex-col gap-5">
+            <div className="flex flex-col gap-1.5">
+              <label htmlFor="displayName" className={labelClass}>
+                Display name
+              </label>
+              <input
+                id="displayName"
+                type="text"
+                autoComplete="name"
+                value={displayName}
+                onChange={(event) => setDisplayName(event.target.value)}
+                aria-invalid={Boolean(errors.displayName)}
+                aria-describedby={errors.displayName ? "displayName-error" : undefined}
+                className={inputClass}
+              />
+              {errors.displayName && (
+                <p id="displayName-error" className="text-sm text-danger">
+                  {errors.displayName}
+                </p>
+              )}
+            </div>
 
-        {formError && (
-          <p role="alert" className={alertErrorClass}>
-            {formError}
+            <div className="flex flex-col gap-1.5">
+              <label htmlFor="email" className={labelClass}>
+                Email
+              </label>
+              <input
+                id="email"
+                type="email"
+                autoComplete="email"
+                value={email}
+                onChange={(event) => setEmail(event.target.value)}
+                aria-invalid={Boolean(errors.email)}
+                aria-describedby={errors.email ? "email-error" : undefined}
+                className={inputClass}
+              />
+              {errors.email && (
+                <p id="email-error" className="text-sm text-danger">
+                  {errors.email}
+                </p>
+              )}
+            </div>
+
+            <div className="flex flex-col gap-1.5">
+              <label htmlFor="password" className={labelClass}>
+                Password
+              </label>
+              <input
+                id="password"
+                type="password"
+                autoComplete="new-password"
+                value={password}
+                onChange={(event) => setPassword(event.target.value)}
+                aria-invalid={Boolean(errors.password)}
+                aria-describedby={errors.password ? "password-error" : "password-hint"}
+                className={inputClass}
+              />
+              <p id="password-hint" className={hintClass}>
+                At least 12 characters.
+              </p>
+              {errors.password && (
+                <p id="password-error" className="text-sm text-danger">
+                  {errors.password}
+                </p>
+              )}
+            </div>
+
+            {formError && (
+              <p role="alert" className={alertErrorClass}>
+                {formError}
+              </p>
+            )}
+
+            <button type="submit" disabled={submitting} className={`${buttonPrimary} w-full`}>
+              {submitting ? "Creating account..." : "Register"}
+            </button>
+          </form>
+
+          <p className="text-sm text-ink-soft">
+            Already have an account?{" "}
+            <Link href="/login" className="text-accent underline-offset-4 hover:underline">
+              Login
+            </Link>
           </p>
-        )}
-
-        <button type="submit" disabled={submitting} className={`${buttonPrimary} w-full`}>
-          {submitting ? "Creating account..." : "Register"}
-        </button>
-      </form>
-
-      <p className="text-sm text-ink-soft">
-        Already have an account?{" "}
-        <Link href="/login" className="text-accent underline-offset-4 hover:underline">
-          Login
-        </Link>
-      </p>
+        </>
+      )}
     </div>
   );
 }

@@ -147,7 +147,9 @@ async function executeWithRefresh<T>(send: () => Promise<T>, retryOnExpired: boo
   try {
     return await send();
   } catch (err) {
-    if (err instanceof ApiError && err.status === 401) {
+    if (err instanceof ApiError && err.code === "EMAIL_NOT_VERIFIED") {
+      tokenStore.clear();
+    } else if (err instanceof ApiError && err.status === 401) {
       if (retryOnExpired && err.code === "TOKEN_EXPIRED") {
         const refreshed = await refreshSession();
         if (refreshed) {

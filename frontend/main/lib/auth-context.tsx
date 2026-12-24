@@ -18,7 +18,7 @@ interface AuthContextValue {
   user: User | null;
   status: AuthStatus;
   login: (email: string, password: string) => Promise<User>;
-  register: (email: string, password: string, displayName: string) => Promise<User>;
+  register: (email: string, password: string, displayName: string) => Promise<void>;
   logout: () => Promise<void>;
   refresh: () => Promise<User | null>;
   updateProfile: (input: authApi.UpdateProfileInput) => Promise<User>;
@@ -63,10 +63,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const register = useCallback(async (email: string, password: string, displayName: string) => {
-    const response = await authApi.register({ email, password, displayName });
-    setUser(response.user);
-    setStatus("authenticated");
-    return response.user;
+    await authApi.register({ email, password, displayName });
   }, []);
 
   const logout = useCallback(async () => {

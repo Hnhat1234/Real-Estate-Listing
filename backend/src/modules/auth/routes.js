@@ -184,8 +184,7 @@ router.post('/auth/register', async (req, res) => {
         recipient: inserted.email,
         purpose: 'email_verification',
       });
-      const auth = await createSession(client, { ...inserted, token_version: inserted.token_version });
-      return { user: inserted, auth, verificationToken, emailJobId };
+      return { user: inserted, verificationToken, emailJobId };
     });
     user = result.user;
     await deliverEmail(req, {
@@ -199,7 +198,7 @@ router.post('/auth/register', async (req, res) => {
         token: result.verificationToken,
       }),
     });
-    res.status(201).json(result.auth);
+    res.status(202).json({ message: 'Check your email to verify your account.' });
   } catch (err) {
     if (err && err.code === '23505') {
       throw new AppError('EMAIL_ALREADY_REGISTERED', 409, 'Email is already registered.');
@@ -262,6 +261,10 @@ router.post('/auth/login', async (req, res) => {
     [user.id],
   );
 
+  if (!user.email_verified_at) {
+    throw new AppError('EMAIL_NOT_VERIFIED', 403, 'Email address has not been verified.');
+  }
+
   const auth = await withTransaction((client) => createSession(client, user));
   res.json(auth);
 });
@@ -305,6 +308,10 @@ router.post('/auth/refresh', async (req, res) => {
 
     if (row.status === 'disabled') {
       return { error: 'ACCOUNT_DISABLED' };
+    }
+
+    if (!row.email_verified_at) {
+      return { error: 'EMAIL_NOT_VERIFIED' };
     }
 
     const newToken = randomToken();
@@ -353,6 +360,9 @@ router.post('/auth/refresh', async (req, res) => {
   }
   if (outcome.error === 'ACCOUNT_DISABLED') {
     throw new AppError('ACCOUNT_DISABLED', 403, 'Account is disabled.');
+  }
+  if (outcome.error === 'EMAIL_NOT_VERIFIED') {
+    throw new AppError('EMAIL_NOT_VERIFIED', 403, 'Email address has not been verified.');
   }
   res.json(outcome.auth);
 });
@@ -582,6 +592,7 @@ router.patch('/me', requireAuth, async (req, res) => {
   if (emailChanged) {
     sets.push(`email = ${add(email)}`);
     sets.push('email_verified_at = NULL');
+    sets.push('token_version = token_version + 1');
   }
   if (sets.length === 0) {
     res.json(serializeUser(req.user));
@@ -597,16 +608,31 @@ router.patch('/me', requireAuth, async (req, res) => {
         `UPDATE users SET ${sets.join(', ')} WHERE id = ${idParam} RETURNING ${USER_RETURNING}`,
         params,
       );
-      const verificationToken = emailChanged
-        ? await createOneTimeToken(client, req.user.id, 'email_verification', 24 * 60 * 60 * 1000)
-        : null;
-      const emailJobId = emailChanged
-        ? await createEmailJob(client, {
+      let verificationToken = null;
+      let emailJobId = null;
+      if (emailChanged) {
+        await client.query(
+          `UPDATE one_time_tokens SET used_at = now()
+           WHERE user_id = $1 AND purpose = 'email_verification' AND used_at IS NULL`,
+          [req.user.id],
+        );
+        verificationToken = await createOneTimeToken(
+          client,
+          req.user.id,
+          'email_verification',
+          24 * 60 * 60 * 1000,
+        );
+        emailJobId = await createEmailJob(client, {
           userId: req.user.id,
           recipient: email,
           purpose: 'email_verification',
-        })
-        : null;
+        });
+        await client.query(
+          `UPDATE refresh_tokens SET revoked_at = now()
+           WHERE user_id = $1 AND revoked_at IS NULL`,
+          [req.user.id],
+        );
+      }
       return { user: rows[0], verificationToken, emailJobId };
     });
   } catch (err) {

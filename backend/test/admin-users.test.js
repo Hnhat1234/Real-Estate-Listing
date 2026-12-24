@@ -93,8 +93,8 @@ describe('admin account and listing APIs with PostgreSQL', { skip: process.env.R
 
   async function addUser(role, email) {
     const { rows } = await db.query(
-      `INSERT INTO users (id,email,password_hash,display_name,role)
-       VALUES ($1,$2,'secret-hash-for-test',$3,$4) RETURNING *`,
+      `INSERT INTO users (id,email,password_hash,display_name,role,email_verified_at)
+       VALUES ($1,$2,'secret-hash-for-test',$3,$4,now()) RETURNING *`,
       [randomUUID(), email, email.split('@')[0], role],
     );
     return rows[0];
