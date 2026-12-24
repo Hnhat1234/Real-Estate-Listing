@@ -4,6 +4,16 @@ import "./globals.css";
 import { AuthProvider } from "@/lib/auth-context";
 import { ThemeProvider } from "@/lib/theme-context";
 import { Header } from "@/components/Header";
+import { Footer } from "@/components/Footer";
+
+function resolveSiteUrl(): URL {
+  const raw = process.env.NEXT_PUBLIC_SITE_URL || "http://localhost:3000";
+  try {
+    return new URL(raw);
+  } catch {
+    return new URL("http://localhost:3000");
+  }
+}
 
 const instrumentSans = Instrument_Sans({
   variable: "--font-instrument-sans",
@@ -16,9 +26,22 @@ const instrumentSerif = Instrument_Serif({
   subsets: ["latin"],
 });
 
+const SITE_NAME = "Real Estate Portal";
+const SITE_DESCRIPTION = "Find and list properties with image labeling and location search.";
+
 export const metadata: Metadata = {
-  title: "Real Estate Listing Portal",
-  description: "Find and list properties with image labeling and location search.",
+  metadataBase: resolveSiteUrl(),
+  title: {
+    default: "Real Estate Listing Portal",
+    template: `%s | ${SITE_NAME}`,
+  },
+  description: SITE_DESCRIPTION,
+  openGraph: {
+    type: "website",
+    siteName: SITE_NAME,
+    title: "Real Estate Listing Portal",
+    description: SITE_DESCRIPTION,
+  },
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
@@ -47,6 +70,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
             <main id="main" className="flex-1">
               {children}
             </main>
+            <Footer />
           </AuthProvider>
         </ThemeProvider>
       </body>

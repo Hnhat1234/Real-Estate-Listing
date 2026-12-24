@@ -1,3 +1,11 @@
+import type { Metadata } from "next";
+
+export const metadata: Metadata = {
+  title: "About",
+  description:
+    "Learn how the Real Estate Portal connects visitors, agents, and administrators around property listings.",
+};
+
 export default function AboutPage() {
   return (
     <div className="mx-auto flex w-full max-w-2xl flex-col gap-6 px-5 py-10 sm:px-8 sm:py-14">

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState, type FormEvent } from "react";
+import Link from "next/link";
 import { ListingCard } from "@/components/ListingCard";
 import { ListingSkeletonGrid } from "@/components/ListingSkeletonGrid";
 import { ApiError, apiRequest } from "@/lib/api";
@@ -164,9 +165,27 @@ export default function Home() {
   }
 
   return (
-    <div className="mx-auto flex w-full max-w-6xl flex-col gap-8 px-5 py-10 sm:px-8 sm:py-14">
-      <header className="flex flex-col gap-5">
-        <h1 className="font-display text-4xl leading-none text-ink sm:text-5xl">Listings</h1>
+    <div className="mx-auto flex w-full max-w-6xl flex-col gap-10 px-5 py-10 sm:px-8 sm:py-14">
+      <section className="flex flex-col gap-4 border-b border-line pb-8">
+        <h1 className="max-w-2xl font-display text-4xl leading-[1.05] text-ink sm:text-5xl">
+          Find a place to call home
+        </h1>
+        <p className="max-w-[58ch] text-base leading-relaxed text-ink-soft">
+          Browse property listings with photos, pricing, and map locations — or list your own
+          property and reach buyers directly.
+        </p>
+        <div className="flex flex-wrap gap-3 pt-1">
+          <a href="#listings" className={buttonPrimary}>
+            Browse listings
+          </a>
+          <Link href="/dashboard/listings/new" className={buttonGhost}>
+            List a property
+          </Link>
+        </div>
+      </section>
+
+      <header id="listings" className="flex scroll-mt-24 flex-col gap-5">
+        <h2 className="font-display text-3xl leading-none text-ink sm:text-4xl">Listings</h2>
         <div className="flex flex-col gap-1.5">
           <label htmlFor="search" className={labelClass}>
             Search
