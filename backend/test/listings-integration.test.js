@@ -186,7 +186,7 @@ describe('listing APIs with PostgreSQL/PostGIS', { skip: process.env.RUN_LISTING
 
     assert.equal((await db.query('SELECT id FROM users WHERE lower(email)=$1', [email])).rows.length, 0);
     const pending = (await db.query(
-      'SELECT id, token_hash, email_verified_at FROM pending_registrations WHERE email=$1', [email],
+      'SELECT id, token_hash FROM pending_registrations WHERE email=$1', [email],
     )).rows[0];
     assert.ok(pending.token_hash);
     const job = (await db.query(
