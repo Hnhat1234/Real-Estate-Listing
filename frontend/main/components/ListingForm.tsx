@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, type FormEvent } from "react";
+import { LocationPicker } from "@/components/LocationPicker";
 import { ApiError } from "@/lib/api";
 import { alertErrorClass, buttonPrimary, inputClass, labelClass } from "@/lib/ui";
 import type { ListingDetail, ListingInput } from "@/lib/types";
@@ -283,6 +284,16 @@ export function ListingForm({ initial, submitLabel, pendingLabel, onSubmit }: Li
       <div className="border-t border-line pt-8">
         <fieldset className="min-w-0 border-0 p-0">
           <legend className="mb-4 text-base font-semibold text-ink">Coordinates</legend>
+          <div className="mb-4">
+            <LocationPicker
+              lat={lat}
+              lng={lng}
+              onChange={(nextLat, nextLng) => {
+                setLat(nextLat);
+                setLng(nextLng);
+              }}
+            />
+          </div>
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div className="flex flex-col gap-1.5">
               <label htmlFor="lat" className={labelClass}>
