@@ -199,7 +199,7 @@ describe('listing APIs with PostgreSQL/PostGIS', { skip: process.env.RUN_LISTING
     const prepared = await handler({
       operation: 'email.prepare', email, purpose: 'email_verification',
     });
-    const token = decodeURIComponent(prepared.job.text.match(/verify-email\?token=([^\s]+)/)[1]);
+    const verificationToken = decodeURIComponent(prepared.job.text.match(/verify-email\?token=([^\s]+)/)[1]);
     const job = (await db.query(
       'SELECT user_id, pending_registration_id, status FROM email_jobs WHERE id=$1',
       [prepared.job.jobId],
@@ -208,7 +208,7 @@ describe('listing APIs with PostgreSQL/PostGIS', { skip: process.env.RUN_LISTING
     assert.equal(job.pending_registration_id, pending.id);
     assert.equal(job.status, 'queued');
 
-    const verified = await request('POST', '/auth/verify-email', { token }, false);
+    const verified = await request('POST', '/auth/verify-email', { token: verificationToken }, false);
     assert.equal(verified.status, 204);
     assert.equal((await db.query('SELECT id FROM pending_registrations WHERE id=$1', [pending.id])).rows.length, 0);
     const created = (await db.query(
@@ -224,7 +224,7 @@ describe('listing APIs with PostgreSQL/PostGIS', { skip: process.env.RUN_LISTING
     const login = await request('POST', '/auth/login', { email, password }, false);
     assert.equal(login.status, 200);
     assert.ok(login.body.accessToken);
-    assert.equal((await request('POST', '/auth/verify-email', { token }, false)).status, 204);
+    assert.equal((await request('POST', '/auth/verify-email', { token: verificationToken }, false)).status, 204);
 
     const { hashPassword } = require('../src/lib/password');
     const unverified = (await db.query(
