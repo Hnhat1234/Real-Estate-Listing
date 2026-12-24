@@ -17,7 +17,7 @@ The current implementation uses Express and CommonJS, running locally or through
 | Agent | Account authorized to post listings | Use User APIs and create and manage their own listings and images. |
 | Admin | Portal administrator | Use public/account APIs, manage accounts, archive or restore listings across owners, and manage their own listings. Review images, record manual decisions, and request image reprocessing. |
 
-The database stores three role values, `user`, `agent`, and `admin`. Guest represents an unauthenticated visitor. Registration creates a `user`. The account must be promoted to `agent` before it can create listings.
+The database stores three role values, `user`, `agent`, and `admin`. Guest represents an unauthenticated visitor. Registration creates a `pending_registrations` row; email verification promotes it to a verified `user`. The account must be promoted to `agent` before it can create listings.
 
 Protected APIs accept `Authorization: Bearer <accessToken>`. The refresh endpoint accepts a refresh token in the request body so that it can work after the access token expires. Protected requests check account status, email verification, and token version against the database. Accounts must verify their email before login, refresh, or protected APIs; unverified requests return `403 EMAIL_NOT_VERIFIED`. Changing the email through `PATCH /me` clears `email_verified_at`, increments `token_version`, revokes refresh tokens, and sends a new verification email; the user must verify the new address and log in again.
 
@@ -126,17 +126,17 @@ Location suggestions use the existing `locations` table and return `{ data: [{ c
 - **Feature_id:** FE_01
 - **Name:** Account registration
 - **Role:** Guest
-- **Depend on:** None (creates the account in `users`; issues email-verification token)
+- **Depend on:** None (creates the pending registration and email-verification token; promotion to `users` happens in FE_07)
 - **Flow:**
   1. Guest opens `/register` and submits `email`, `password`, and `displayName`.
   2. Client validates the fields and calls `POST /auth/register`.
-  3. Server normalizes email, checks password rules (12–128 chars, not equal to email/display name), hashes the password with scrypt, and creates a user with `role = user`, `status = active`, `token_version = 1`.
-  4. Server creates a 24-hour `email_verification` one-time token, stores an `email_jobs` row, and invokes the public Lambda asynchronously to send `{SITE_URL}/verify-email?token=...`; it does not create a session.
+  3. Server normalizes email, checks password rules (12–128 chars, not equal to email/display name), hashes the password with scrypt, and creates or replaces a `pending_registrations` row with the password hash, display name, token hash, and 24-hour expiry. No `users` row is written.
+  4. Server stores an `email_jobs` row and invokes the public Lambda asynchronously to send `{SITE_URL}/verify-email?token=...`; it does not create a session.
   5. Server returns `202` with `{ message: "Check your email to verify your account." }`; the client shows the verification notice and links to `/login`.
-  6. The account cannot log in or use protected APIs until `POST /auth/verify-email` succeeds.
+  6. The account is created in `users` with `email_verified_at` set only when `POST /auth/verify-email` succeeds.
 - **Exception Flow:**
   - Invalid/missing/unknown fields, invalid email, bad password length, or password equal to email/display name → `400 VALIDATION_FAILED` with field details.
-  - Duplicate email → `409 EMAIL_ALREADY_REGISTERED`.
+  - Existing registered account email → `409 EMAIL_ALREADY_REGISTERED`. A still-pending email is replaced rather than rejected.
   - When `EMAIL_SENDER_FUNCTION_NAME` is not configured, non-production environments log the token instead of sending, and the job is marked failed; missing sender configuration does not fail registration.
   - Database, token-signing, or email-dispatch failure → the registration response is unaffected by email delivery failures; database or token-signing failures return `500 INTERNAL_ERROR`.
 
@@ -208,18 +208,19 @@ Location suggestions use the existing `locations` table and return `{ data: [{ c
 - **Feature_id:** FE_07
 - **Name:** Email verification
 - **Role:** Guest (with a verification token)
-- **Depend on:** FE_01 (verification token issued at registration), `one_time_tokens`/`users` tables
+- **Depend on:** FE_01 (pending registration and verification token), `pending_registrations`/`one_time_tokens`/`users` tables
 - **Flow:**
   1. Guest follows the verification link (`{SITE_URL}/verify-email?token=...`); the `/verify-email` page calls `POST /auth/verify-email` with `{ token }`.
-  2. Server looks up the matching `email_verification` token by hash.
-  3. If unused and unexpired, server marks the token used and sets `users.email_verified_at` (preserving an existing value).
+  2. Server matches the token hash in `pending_registrations` first, then `one_time_tokens` for existing unverified accounts (such as after an email change).
+  3. For a pending registration, in one transaction the server inserts the `users` row with `email_verified_at = now()`, copies the consumed token into `one_time_tokens` for idempotency, links email jobs to the new user, and deletes the pending row.
   4. Server returns `204`; profile displays `emailVerified: true`.
   5. After verification, the account can log in and use protected APIs.
-  6. Resend: `POST /auth/resend-verification` accepts `{ email }` and always returns `202`; an active unverified account receives a fresh 24-hour token and email job, limited to 3 verification tokens per hour.
+  6. Resend: `POST /auth/resend-verification` accepts `{ email }` and always returns `202`; a pending registration or active unverified account receives a fresh 24-hour token and email job, limited to 3 verification emails per hour.
 - **Exception Flow:**
   - Missing/invalid token → `400 VALIDATION_FAILED` (`Invalid verification token.`).
   - Expired token → `400 VALIDATION_FAILED` (`Verification token has expired.`).
   - Already-used token → `204` (idempotent).
+  - Another account registers the same email before verification completes → `409 EMAIL_ALREADY_REGISTERED`.
   - Email delivery is queued through the public Lambda and falls back to logging the token in non-production when `EMAIL_SENDER_FUNCTION_NAME` is unset.
   - Database failure → `500 INTERNAL_ERROR`.
 
@@ -675,7 +676,7 @@ System entry points for event triggers and deployment
 
 ### Email and account completion
 
-Registration, password recovery, password reset, email verification, and resend-verification APIs store `email_jobs` rows in the private database. The private Lambda invokes the public Lambda asynchronously with `{ operation: "email.send", jobId, to, subject, text, html }`; the public Lambda sends through Gmail SMTP using `GMAIL_USER` and `GMAIL_APP_PASSWORD` and reports `{ operation: "email.complete", jobId, status, error }` back to the private Lambda to update job state. Email links target `{SITE_URL}/verify-email?token=...` and `{SITE_URL}/reset-password?token=...`. When `EMAIL_SENDER_FUNCTION_NAME` is unset, non-production environments log tokens and mark the job failed. Raw tokens are never stored in `email_jobs`; they are passed in the asynchronous invocation payload while only SHA-256 hashes live in `one_time_tokens`.
+Registration, password recovery, password reset, email verification, and resend-verification APIs store `email_jobs` rows in the private database. Registration jobs reference `pending_registrations` until verification moves them to the new `user_id`; email-change jobs reference the existing `user_id`. The private Lambda invokes the public Lambda asynchronously with `{ operation: "email.send", jobId, to, subject, text, html }`; the public Lambda sends through Gmail SMTP using `GMAIL_USER` and `GMAIL_APP_PASSWORD` and reports `{ operation: "email.complete", jobId, status, error }` back to the private Lambda to update job state. Email links target `{SITE_URL}/verify-email?token=...` and `{SITE_URL}/reset-password?token=...`. When `EMAIL_SENDER_FUNCTION_NAME` is unset, non-production environments log tokens and mark the job failed. Raw tokens are never stored in `email_jobs`; they are passed in the asynchronous invocation payload while only SHA-256 hashes live in `pending_registrations`/`one_time_tokens`.
 
 ### Proposed implementation order
 

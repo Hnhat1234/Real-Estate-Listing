@@ -102,7 +102,7 @@ CREATE TYPE one_time_token_purpose AS ENUM ('password_reset', 'email_verificatio
 
 ### `users`
 
-The source of truth for identities, credentials, and roles. Created by `POST /auth/register` or the seed script.
+The source of truth for identities, credentials, and roles. Created by promoting a verified `pending_registrations` row during `POST /auth/verify-email`, or by the seed script.
 
 ```sql
 CREATE TABLE users (
@@ -169,28 +169,51 @@ CREATE TABLE one_time_tokens (
 - Reset tokens expire in 1 hour; verification tokens in 24 hours.
 - Consumption is `UPDATE … SET used_at = now() WHERE token_hash = $1 AND used_at IS NULL AND expires_at > now() RETURNING user_id`, so concurrent use is safe.
 
-### `email_jobs`
+### `pending_registrations`
 
-Queued email delivery records written by the private Lambda and completed by the public Lambda.
+Short-lived signup records created by `POST /auth/register` before email verification; promoted into `users` only when `POST /auth/verify-email` succeeds.
 
 ```sql
-CREATE TABLE email_jobs (
-  id              uuid PRIMARY KEY,
-  user_id         uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  purpose         one_time_token_purpose NOT NULL,
-  recipient_email text NOT NULL,
-  status          text NOT NULL DEFAULT 'queued'
-                  CHECK (status IN ('queued', 'sent', 'failed')),
-  error           text,
-  created_at      timestamptz NOT NULL DEFAULT now(),
-  updated_at      timestamptz NOT NULL DEFAULT now(),
-  sent_at         timestamptz
+CREATE TABLE pending_registrations (
+  id            uuid PRIMARY KEY,
+  email         text NOT NULL UNIQUE,
+  password_hash text NOT NULL,
+  display_name  text,
+  token_hash    char(64) NOT NULL UNIQUE,
+  expires_at    timestamptz NOT NULL,
+  created_at    timestamptz NOT NULL DEFAULT now(),
+  updated_at    timestamptz NOT NULL DEFAULT now()
 );
 ```
 
-- Jobs store metadata only; raw tokens are passed in the asynchronous Lambda invocation payload and only their SHA-256 hashes live in `one_time_tokens`.
+- Re-registering a pending email replaces the password hash, display name, token hash, and expiry instead of conflicting.
+- Resending updates `token_hash`/`expires_at`, invalidating the previous link.
+- Verification inserts a new `users` row with `email_verified_at = now()`, copies the used token into `one_time_tokens` for idempotent re-verification, relinks `email_jobs`, and deletes the pending row in one transaction.
+
+### `email_jobs`
+
+Queued email delivery records written by the private Lambda and completed by the public Lambda. Migration `0005_pending_registrations.sql` makes `user_id` nullable and adds `pending_registration_id` so registration emails can precede the `users` row; the constraint requires at least one of them.
+
+```sql
+CREATE TABLE email_jobs (
+  id                      uuid PRIMARY KEY,
+  user_id                 uuid REFERENCES users(id) ON DELETE CASCADE,
+  pending_registration_id uuid REFERENCES pending_registrations(id) ON DELETE CASCADE,
+  purpose                 one_time_token_purpose NOT NULL,
+  recipient_email         text NOT NULL,
+  status                  text NOT NULL DEFAULT 'queued'
+                          CHECK (status IN ('queued', 'sent', 'failed')),
+  error                   text,
+  created_at              timestamptz NOT NULL DEFAULT now(),
+  updated_at              timestamptz NOT NULL DEFAULT now(),
+  sent_at                 timestamptz,
+  CHECK (user_id IS NOT NULL OR pending_registration_id IS NOT NULL)
+);
+```
+
+- Jobs store metadata only; raw tokens are passed in the asynchronous Lambda invocation payload and only their SHA-256 hashes live in `pending_registrations`/`one_time_tokens`.
 - The public Lambda sends through Gmail SMTP and reports `sent` or `failed` back through the `email.complete` IAM operation; `sent` rows are not overwritten.
-- Index `(user_id, purpose, created_at DESC)` supports rate-limit and history queries; a partial index on `status = 'queued'` supports pending work.
+- Indexes support rate-limit/history queries by user, `(recipient_email, purpose, created_at DESC)`, and pending work on `status = 'queued'`.
 - The per-email reset rate limit (3/hour) is enforced by counting rows for that user with `purpose = 'password_reset'` and `created_at > now() - interval '1 hour'` — no separate counter table.
 
 ### `listings`
@@ -411,6 +434,7 @@ For `distance` sort, the cursor carries `distance_m` rounded to 3 decimals plus 
 - `image_labels` and `listing_images` follow the listing via `ON DELETE CASCADE` on hard purge.
 - `refresh_tokens` are deleted 30 days after `expires_at` (allows reuse detection to outlive the token).
 - `one_time_tokens` are deleted 24 hours after `expires_at`.
+- `pending_registrations` expire after 24 hours. There is no scheduled sweeper yet; expired rows remain until replaced by a new registration/resend or removed administratively.
 - RDS automated backups: 7 days (dev), 14 days (prod); PITR enabled.
 - `pg_stat_statements` enabled in the parameter group for slow-query review.
 
@@ -434,6 +458,6 @@ Migration `0003_image_moderation.sql` extends `listing_images` with `processing_
 
 Workers and Admin mutations lock the listing before the image and update state transactionally. Workers skip completed images, manual decisions, and stale generations. An Admin holds its account row under a shared lock while applying a decision. Rejected sources are retained in private S3 storage for review. Explicit image deletion still removes the source and image row.
 
-## Email jobs
+## Email jobs and pending registrations
 
-Migration `0004_email_jobs.sql` adds `email_jobs`. The private Lambda creates the row in the same transaction as the `one_time_tokens` row; after commit it invokes the public Lambda asynchronously. The public Lambda sends via Gmail SMTP and calls the private Lambda's `email.complete` operation to set `status`, `sent_at`, and `error`. Failed dispatches are recorded as `failed` with a bounded error message; a later successful completion may update them to `sent`.
+Migration `0004_email_jobs.sql` adds `email_jobs`. Migration `0005_pending_registrations.sql` adds `pending_registrations` and extends `email_jobs` with `pending_registration_id` (with `user_id` nullable and a check that at least one is set). The private Lambda creates the row in the same transaction as the pending registration or `one_time_tokens` row; after commit it invokes the public Lambda asynchronously. The public Lambda sends via Gmail SMTP and calls the private Lambda's `email.complete` operation to set `status`, `sent_at`, and `error`. Failed dispatches are recorded as `failed` with a bounded error message; a later successful completion may update them to `sent`. Verification moves pending email jobs to the new `user_id` and clears `pending_registration_id` in the same transaction that creates the account.

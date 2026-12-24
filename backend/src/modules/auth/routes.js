@@ -102,6 +102,15 @@ async function createOneTimeToken(db, userId, purpose, ttlMs) {
   return token;
 }
 
+function newVerificationToken(ttlMs) {
+  const token = randomToken();
+  return {
+    token,
+    tokenHash: sha256Hex(token),
+    expiresAt: new Date(Date.now() + ttlMs),
+  };
+}
+
 function logDevToken(req, purpose, token, extra = {}) {
   if (getConfig().nodeEnv === 'production') return;
   console.log(
@@ -127,9 +136,9 @@ async function safeMarkEmailJobFailed(jobId, error) {
   }
 }
 
-async function deliverEmail(req, { jobId, purpose, token, userId, to, content }) {
+async function deliverEmail(req, { jobId, purpose, token, userId, pendingRegistrationId, to, content }) {
   if (!isEmailSenderConfigured()) {
-    logDevToken(req, purpose, token, { userId });
+    logDevToken(req, purpose, token, { userId, pendingRegistrationId });
     await safeMarkEmailJobFailed(jobId, 'Email sender is not configured.');
     return;
   }
@@ -163,48 +172,56 @@ router.post('/auth/register', async (req, res) => {
 
   const passwordHash = await hashPassword(password);
 
-  let user;
+  let registration;
   try {
-    const result = await withTransaction(async (client) => {
+    registration = await withTransaction(async (client) => {
+      const existing = await client.query(
+        'SELECT id FROM users WHERE lower(email) = $1',
+        [email],
+      );
+      if (existing.rows[0]) {
+        throw new AppError('EMAIL_ALREADY_REGISTERED', 409, 'Email is already registered.');
+      }
+      const { token, tokenHash, expiresAt } = newVerificationToken(24 * 60 * 60 * 1000);
       const { rows } = await client.query(
-        `INSERT INTO users (id, email, password_hash, display_name)
-         VALUES ($1, $2, $3, $4)
-         RETURNING ${USER_RETURNING}`,
-        [uuidv7(), email, passwordHash, displayName],
+        `INSERT INTO pending_registrations
+           (id, email, password_hash, display_name, token_hash, expires_at)
+         VALUES ($1, $2, $3, $4, $5, $6)
+         ON CONFLICT (email) DO UPDATE SET
+           password_hash = EXCLUDED.password_hash,
+           display_name = EXCLUDED.display_name,
+           token_hash = EXCLUDED.token_hash,
+           expires_at = EXCLUDED.expires_at,
+           updated_at = now()
+         RETURNING id`,
+        [uuidv7(), email, passwordHash, displayName, tokenHash, expiresAt],
       );
-      const inserted = rows[0];
-      const verificationToken = await createOneTimeToken(
-        client,
-        inserted.id,
-        'email_verification',
-        24 * 60 * 60 * 1000,
-      );
+      const pendingId = rows[0].id;
       const emailJobId = await createEmailJob(client, {
-        userId: inserted.id,
-        recipient: inserted.email,
+        pendingRegistrationId: pendingId,
+        recipient: email,
         purpose: 'email_verification',
       });
-      return { user: inserted, verificationToken, emailJobId };
+      return { pendingId, verificationToken: token, emailJobId };
     });
-    user = result.user;
-    await deliverEmail(req, {
-      jobId: result.emailJobId,
-      purpose: 'email_verification',
-      token: result.verificationToken,
-      userId: user.id,
-      to: user.email,
-      content: buildVerificationEmail({
-        displayName: user.display_name,
-        token: result.verificationToken,
-      }),
-    });
-    res.status(202).json({ message: 'Check your email to verify your account.' });
   } catch (err) {
     if (err && err.code === '23505') {
       throw new AppError('EMAIL_ALREADY_REGISTERED', 409, 'Email is already registered.');
     }
     throw err;
   }
+  await deliverEmail(req, {
+    jobId: registration.emailJobId,
+    purpose: 'email_verification',
+    token: registration.verificationToken,
+    pendingRegistrationId: registration.pendingId,
+    to: email,
+    content: buildVerificationEmail({
+      displayName,
+      token: registration.verificationToken,
+    }),
+  });
+  res.status(202).json({ message: 'Check your email to verify your account.' });
 });
 
 router.post('/auth/login', async (req, res) => {
@@ -480,6 +497,50 @@ router.post('/auth/resend-verification', async (req, res) => {
     }
   }
 
+  if (!user) {
+    const pendingResult = await getPool().query(
+      `SELECT id, email, display_name FROM pending_registrations WHERE email = $1`,
+      [email],
+    );
+    const pending = pendingResult.rows[0];
+    if (pending) {
+      const countResult = await getPool().query(
+        `SELECT count(*)::int AS count FROM email_jobs
+         WHERE pending_registration_id = $1 AND purpose = 'email_verification'
+           AND created_at > now() - interval '1 hour'`,
+        [pending.id],
+      );
+      if (countResult.rows[0].count < 3) {
+        const created = await withTransaction(async (client) => {
+          const { token, tokenHash, expiresAt } = newVerificationToken(24 * 60 * 60 * 1000);
+          await client.query(
+            `UPDATE pending_registrations
+             SET token_hash = $2, expires_at = $3, updated_at = now()
+             WHERE id = $1`,
+            [pending.id, tokenHash, expiresAt],
+          );
+          const jobId = await createEmailJob(client, {
+            pendingRegistrationId: pending.id,
+            recipient: pending.email,
+            purpose: 'email_verification',
+          });
+          return { token, jobId };
+        });
+        await deliverEmail(req, {
+          jobId: created.jobId,
+          purpose: 'email_verification',
+          token: created.token,
+          pendingRegistrationId: pending.id,
+          to: pending.email,
+          content: buildVerificationEmail({
+            displayName: pending.display_name,
+            token: created.token,
+          }),
+        });
+      }
+    }
+  }
+
   res.status(202).json({ message: 'If the account exists, a verification email has been sent.' });
 });
 
@@ -532,10 +593,61 @@ router.post('/auth/verify-email', async (req, res) => {
     throw validationError('token must be a non-empty string.', { field: 'token' });
   }
 
+  const tokenHash = sha256Hex(req.body.token);
+  const pendingLookup = await getPool().query(
+    `SELECT id, expires_at FROM pending_registrations WHERE token_hash = $1`,
+    [tokenHash],
+  );
+  const pending = pendingLookup.rows[0];
+  if (pending) {
+    if (new Date(pending.expires_at).getTime() <= Date.now()) {
+      throw validationError('Verification token has expired.');
+    }
+    try {
+      await withTransaction(async (client) => {
+        const locked = await client.query(
+          `SELECT id, email, password_hash, display_name, token_hash, expires_at
+           FROM pending_registrations WHERE id = $1 FOR UPDATE`,
+          [pending.id],
+        );
+        const row = locked.rows[0];
+        if (!row) return;
+        if (new Date(row.expires_at).getTime() <= Date.now()) {
+          throw validationError('Verification token has expired.');
+        }
+        const userId = uuidv7();
+        await client.query(
+          `INSERT INTO users (id, email, password_hash, display_name, email_verified_at)
+           VALUES ($1, $2, $3, $4, now())`,
+          [userId, row.email, row.password_hash, row.display_name],
+        );
+        await client.query(
+          `INSERT INTO one_time_tokens (id, user_id, purpose, token_hash, expires_at, used_at)
+           VALUES ($1, $2, 'email_verification', $3, $4, now())
+           ON CONFLICT (token_hash) DO NOTHING`,
+          [uuidv7(), userId, row.token_hash, row.expires_at],
+        );
+        await client.query(
+          `UPDATE email_jobs SET user_id = $2, pending_registration_id = NULL
+           WHERE pending_registration_id = $1`,
+          [row.id, userId],
+        );
+        await client.query('DELETE FROM pending_registrations WHERE id = $1', [row.id]);
+      });
+    } catch (err) {
+      if (err && err.code === '23505') {
+        throw new AppError('EMAIL_ALREADY_REGISTERED', 409, 'Email is already registered.');
+      }
+      throw err;
+    }
+    res.status(204).end();
+    return;
+  }
+
   const { rows } = await getPool().query(
     `SELECT id, user_id, expires_at, used_at FROM one_time_tokens
      WHERE token_hash = $1 AND purpose = 'email_verification'`,
-    [sha256Hex(req.body.token)],
+    [tokenHash],
   );
   const row = rows[0];
   if (!row) {
