@@ -19,7 +19,7 @@ The current implementation uses Express and CommonJS, running locally or through
 
 The database stores three role values, `user`, `agent`, and `admin`. Guest represents an unauthenticated visitor. Registration creates a `user`. The account must be promoted to `agent` before it can create listings.
 
-Protected APIs accept `Authorization: Bearer <accessToken>`. The refresh endpoint accepts a refresh token in the request body so that it can work after the access token expires. Protected requests check account status and token version against the database.
+Protected APIs accept `Authorization: Bearer <accessToken>`. The refresh endpoint accepts a refresh token in the request body so that it can work after the access token expires. Protected requests check account status, email verification, and token version against the database. Accounts must verify their email before login, refresh, or protected APIs; unverified requests return `403 EMAIL_NOT_VERIFIED`. Changing the email through `PATCH /me` clears `email_verified_at`, increments `token_version`, revokes refresh tokens, and sends a new verification email; the user must verify the new address and log in again.
 
 Owner APIs authenticate the caller and check `owner_id`, including for Admin callers. Creating a listing and listing owned properties also require role `agent` or `admin`. Existing listing and image mutation routes check authentication and ownership. Role management must define how demotion affects access to existing listings.
 
@@ -109,7 +109,7 @@ Authenticated roles can also use these public APIs.
 | --- | --- | --- | --- |
 | `GET /listings` | Browse and search by `q`, `lat/lng/radiusKm` or `bbox`, price with `currency`, area, property type, sort, and pagination. | `200` listing summaries and `nextCursor` | ☑ Implemented · FE_09/10 |
 | `GET /listings/{id}` | View listing information, images, and labels. | `200`, or `404` for an inaccessible listing | ☑ Implemented · FE_11 |
-| `POST /auth/register` | Register with `email`, `password`, and `displayName`. | `201` account and tokens | ☑ Implemented · FE_01 |
+| `POST /auth/register` | Register with `email`, `password`, and `displayName`. | `202` message; verification email queued | ☑ Implemented · FE_01 |
 | `POST /auth/login` | Log in with `email` and `password`. | `200` account and tokens | ☑ Implemented · FE_02 |
 | `POST /auth/forgot-password` | Request a password reset using `email`. | `202` generic message | ☑ Implemented · FE_05 |
 | `POST /auth/reset-password` | Reset the password with `token` and `newPassword`. | `204` | ☑ Implemented · FE_06 |
@@ -131,8 +131,9 @@ Location suggestions use the existing `locations` table and return `{ data: [{ c
   1. Guest opens `/register` and submits `email`, `password`, and `displayName`.
   2. Client validates the fields and calls `POST /auth/register`.
   3. Server normalizes email, checks password rules (12–128 chars, not equal to email/display name), hashes the password with scrypt, and creates a user with `role = user`, `status = active`, `token_version = 1`.
-  4. Server creates a 24-hour `email_verification` one-time token, stores an `email_jobs` row, and invokes the public Lambda asynchronously to send `{SITE_URL}/verify-email?token=...`; it also creates a refresh-token family and signs a 15-minute access token.
-  5. Server returns `201` with `{ user, accessToken, refreshToken, tokenType, expiresIn }`; client stores the session and redirects to `/dashboard`.
+  4. Server creates a 24-hour `email_verification` one-time token, stores an `email_jobs` row, and invokes the public Lambda asynchronously to send `{SITE_URL}/verify-email?token=...`; it does not create a session.
+  5. Server returns `202` with `{ message: "Check your email to verify your account." }`; the client shows the verification notice and links to `/login`.
+  6. The account cannot log in or use protected APIs until `POST /auth/verify-email` succeeds.
 - **Exception Flow:**
   - Invalid/missing/unknown fields, invalid email, bad password length, or password equal to email/display name → `400 VALIDATION_FAILED` with field details.
   - Duplicate email → `409 EMAIL_ALREADY_REGISTERED`.
@@ -150,13 +151,14 @@ Location suggestions use the existing `locations` table and return `{ data: [{ c
 - **Flow:**
   1. Guest opens `/login` and submits email and password.
   2. Client calls `POST /auth/login`; server looks up the user by `lower(email)`.
-  3. Server verifies the password with scrypt and checks account lock/disabled state.
+  3. Server verifies the password with scrypt and checks account lock/disabled/verification state.
   4. Server resets failed-login counters, creates a new refresh-token family/session, and signs an access token.
   5. Server returns `200` with the auth payload; client stores the session and redirects to `returnTo` or `/dashboard`.
 - **Exception Flow:**
   - Unknown email or wrong password → `401 INVALID_CREDENTIALS` (unknown email still runs a dummy scrypt verification so timing does not reveal account existence).
   - Five failed logins within 15 minutes → account is locked for 15 minutes; while locked → `429 ACCOUNT_LOCKED`. The attempt that triggers the lock still returns `401 INVALID_CREDENTIALS`.
   - Disabled account → `403 ACCOUNT_DISABLED` after password verification.
+  - Unverified account → `403 EMAIL_NOT_VERIFIED` after password verification; the login page offers resend-verification.
   - Invalid body fields → `400 VALIDATION_FAILED`.
   - Database failure → `500 INTERNAL_ERROR`.
 
@@ -212,7 +214,8 @@ Location suggestions use the existing `locations` table and return `{ data: [{ c
   2. Server looks up the matching `email_verification` token by hash.
   3. If unused and unexpired, server marks the token used and sets `users.email_verified_at` (preserving an existing value).
   4. Server returns `204`; profile displays `emailVerified: true`.
-  5. Resend: `POST /auth/resend-verification` accepts `{ email }` and always returns `202`; an active unverified account receives a fresh 24-hour token and email job, limited to 3 verification tokens per hour.
+  5. After verification, the account can log in and use protected APIs.
+  6. Resend: `POST /auth/resend-verification` accepts `{ email }` and always returns `202`; an active unverified account receives a fresh 24-hour token and email job, limited to 3 verification tokens per hour.
 - **Exception Flow:**
   - Missing/invalid token → `400 VALIDATION_FAILED` (`Invalid verification token.`).
   - Expired token → `400 VALIDATION_FAILED` (`Verification token has expired.`).
@@ -324,7 +327,7 @@ The initial version can grant posting access through administrator tooling. APIs
   - Unknown token hash → `401 TOKEN_INVALID`; client clears local tokens.
   - Presenting an already-revoked token (reuse or concurrent refresh) → `401 TOKEN_REVOKED`; server revokes the entire token family and client clears local tokens and redirects to login.
   - Expired token → `401 TOKEN_EXPIRED`.
-  - Disabled user → `403 ACCOUNT_DISABLED`.
+  - Disabled user → `403 ACCOUNT_DISABLED`; unverified user → `403 EMAIL_NOT_VERIFIED`.
   - Missing/invalid body → `400 VALIDATION_FAILED`.
   - Network/server failure → client clears tokens in the refresh helper and treats the user as anonymous.
 
@@ -358,12 +361,13 @@ The initial version can grant posting access through administrator tooling. APIs
 - **Flow:**
   1. Authenticated actor opens `/dashboard`; the auth context exposes the signed-in user and refreshes the session if needed.
   2. Client calls `GET /me` with the bearer access token.
-  3. Server validates the token, loads the user, checks account status and `token_version`, and returns `{ id, email, displayName, role, emailVerified, createdAt }`.
+  3. Server validates the token, loads the user, checks account status, email verification, and `token_version`, and returns `{ id, email, displayName, role, emailVerified, createdAt }`.
   4. Dashboard displays the account details and role; listing tools are shown only for `agent`/`admin`. A `user` sees a note to ask an admin for promotion.
 - **Exception Flow:**
   - Missing/invalid token → `401 UNAUTHORIZED` or `401 TOKEN_INVALID`.
   - Expired token → client refreshes once and retries; if refresh fails → redirect to login.
   - Revoked token (`token_version` mismatch) → `401 TOKEN_REVOKED`; client clears session and redirects.
+  - Unverified account → `403 EMAIL_NOT_VERIFIED`; protected routes are unavailable until verification.
   - Disabled account → `403 ACCOUNT_DISABLED`.
   - Database failure → `500 INTERNAL_ERROR`.
 
@@ -664,6 +668,10 @@ System entry points for event triggers and deployment
 - Retain source files in a private media bucket to support review. Restrict direct bucket/CDN access to pending/rejected files. Previously issued signed URLs remain usable until expiry, so short URL lifetimes and storage access configuration matter when removing access.
 - Approve/reprocess checks source existence and supported metadata. Legacy rejected images already deleted from S3 need a new upload. Reject records a decision without deleting the source. Owners can still explicitly delete their images.
 - Tests exercise PostgreSQL state/audit transactions, authorization, duplicate and stale jobs, concurrent automatic/manual moderation, and public visibility with mocked S3, Rekognition, and Lambda delivery. Real AWS verification remains pending.
+
+### Account profile updates
+
+`PATCH /me` updates `displayName` and/or `email` for a verified account. Changing `email` sets `email_verified_at` to null, increments `token_version`, revokes all refresh tokens, and queues a verification email to the new address in one transaction; the client clears the session and the user must verify and log in again. `PATCH /me/password` verifies `currentPassword`, updates the hash, increments `token_version`, revokes all refresh tokens, and returns `204`.
 
 ### Email and account completion
 

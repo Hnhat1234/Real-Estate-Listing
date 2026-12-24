@@ -37,6 +37,9 @@ async function requireAuth(req, res, next) {
     if (user.status === 'disabled') {
       throw new AppError('ACCOUNT_DISABLED', 403, 'Account is disabled.');
     }
+    if (!user.email_verified_at) {
+      throw new AppError('EMAIL_NOT_VERIFIED', 403, 'Email address has not been verified.');
+    }
     if (user.token_version !== claims.ver) {
       throw new AppError('TOKEN_REVOKED', 401, 'Token has been revoked.');
     }
@@ -75,7 +78,8 @@ async function optionalAuth(req, res, next) {
       [claims.userId],
     );
     const user = rows[0];
-    if (!user || user.status === 'disabled' || user.token_version !== claims.ver) {
+    if (!user || user.status === 'disabled' || !user.email_verified_at ||
+        user.token_version !== claims.ver) {
       next();
       return;
     }

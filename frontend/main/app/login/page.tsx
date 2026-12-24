@@ -4,9 +4,17 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";
 import { ApiError } from "@/lib/api";
+import { resendVerification } from "@/lib/auth";
 import { useAuth } from "@/lib/auth-context";
 import { validateLoginName } from "@/lib/validation";
-import { alertErrorClass, buttonPrimary, inputClass, labelClass } from "@/lib/ui";
+import {
+  alertErrorClass,
+  alertSuccessClass,
+  buttonGhost,
+  buttonPrimary,
+  inputClass,
+  labelClass,
+} from "@/lib/ui";
 
 interface FieldErrors {
   email?: string;
@@ -20,11 +28,18 @@ export default function LoginPage() {
   const [password, setPassword] = useState("");
   const [errors, setErrors] = useState<FieldErrors>({});
   const [formError, setFormError] = useState<string | null>(null);
+  const [unverifiedEmail, setUnverifiedEmail] = useState<string | null>(null);
+  const [resendMessage, setResendMessage] = useState<string | null>(null);
+  const [resendError, setResendError] = useState<string | null>(null);
+  const [resending, setResending] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setFormError(null);
+    setUnverifiedEmail(null);
+    setResendMessage(null);
+    setResendError(null);
 
     const nextErrors: FieldErrors = {};
     const emailError = validateLoginName(email);
@@ -33,9 +48,10 @@ export default function LoginPage() {
     setErrors(nextErrors);
     if (Object.keys(nextErrors).length > 0) return;
 
+    const normalizedEmail = email.trim().toLowerCase();
     setSubmitting(true);
     try {
-      await login(email.trim().toLowerCase(), password);
+      await login(normalizedEmail, password);
       const params = new URLSearchParams(window.location.search);
       const returnTo = params.get("returnTo");
       const target = returnTo && returnTo.startsWith("/") && !returnTo.startsWith("//")
@@ -50,6 +66,9 @@ export default function LoginPage() {
           setFormError("This account has been disabled.");
         } else if (err.code === "INVALID_CREDENTIALS") {
           setFormError("Invalid email or password.");
+        } else if (err.code === "EMAIL_NOT_VERIFIED") {
+          setFormError("Verify your email address before logging in.");
+          setUnverifiedEmail(normalizedEmail);
         } else {
           setFormError(err.message);
         }
@@ -58,6 +77,21 @@ export default function LoginPage() {
       }
     } finally {
       setSubmitting(false);
+    }
+  }
+
+  async function handleResend() {
+    if (!unverifiedEmail) return;
+    setResendMessage(null);
+    setResendError(null);
+    setResending(true);
+    try {
+      await resendVerification(unverifiedEmail);
+      setResendMessage("If the account exists, a verification email has been sent.");
+    } catch (err) {
+      setResendError(err instanceof ApiError ? err.message : "Something went wrong. Please try again.");
+    } finally {
+      setResending(false);
     }
   }
 
@@ -112,6 +146,29 @@ export default function LoginPage() {
           <p role="alert" className={alertErrorClass}>
             {formError}
           </p>
+        )}
+
+        {unverifiedEmail && (
+          <div className="flex flex-col gap-3">
+            <button
+              type="button"
+              disabled={resending}
+              onClick={handleResend}
+              className={`${buttonGhost} w-full`}
+            >
+              {resending ? "Sending..." : "Resend verification email"}
+            </button>
+            {resendMessage && (
+              <p role="status" className={alertSuccessClass}>
+                {resendMessage}
+              </p>
+            )}
+            {resendError && (
+              <p role="alert" className={alertErrorClass}>
+                {resendError}
+              </p>
+            )}
+          </div>
         )}
 
         <button type="submit" disabled={submitting} className={`${buttonPrimary} w-full`}>

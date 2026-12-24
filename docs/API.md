@@ -40,6 +40,7 @@ Access token claims:
 - `sub` is the `users.id`; `sid` identifies the session/family; `ver` is `users.token_version`.
 - Refresh tokens are rotated on every use. Reusing a already-rotated token revokes the whole family and returns `401 TOKEN_REVOKED`.
 - `POST /auth/logout` revokes the presented refresh token. `POST /auth/reset-password` bumps `token_version` and revokes all sessions for the user.
+- Accounts must verify their email before logging in, refreshing a session, or calling protected routes. Unverified login/refresh and protected requests return `403 EMAIL_NOT_VERIFIED`. Changing the email through `PATCH /me` clears `email_verified_at`, bumps `token_version`, revokes refresh tokens, and sends a new verification email.
 - Passwords are hashed with scrypt; a login failure does not reveal whether the email exists.
 - Five failed logins within 15 minutes lock the account for 15 minutes (`429 ACCOUNT_LOCKED`).
 
@@ -62,7 +63,7 @@ All other routes use the private backend Lambda inside the VPC. The public image
 | Method | Path | Auth | Purpose |
 | --- | --- | --- | --- |
 | `GET` | `/health` | none | Liveness probe |
-| `POST` | `/auth/register` | none | Create an account and start a session |
+| `POST` | `/auth/register` | none | Create an account and send a verification email |
 | `POST` | `/auth/login` | none | Exchange email + password for tokens |
 | `POST` | `/auth/refresh` | none | Rotate a refresh token and issue a new access token |
 | `POST` | `/auth/logout` | bearer | Revoke the current refresh token |
@@ -171,7 +172,7 @@ Every non-2xx response:
 | --- | --- | --- |
 | 400 | `VALIDATION_FAILED`, `INVALID_RESET_TOKEN` | Invalid body/query or a consumed/expired reset token |
 | 401 | `UNAUTHORIZED`, `INVALID_CREDENTIALS`, `TOKEN_EXPIRED`, `TOKEN_INVALID`, `TOKEN_REVOKED` | Missing/invalid credentials or token |
-| 403 | `FORBIDDEN`, `NOT_OWNER`, `IMAGE_LIMIT_REACHED`, `ACCOUNT_DISABLED` | Authenticated but not allowed |
+| 403 | `FORBIDDEN`, `NOT_OWNER`, `IMAGE_LIMIT_REACHED`, `ACCOUNT_DISABLED`, `EMAIL_NOT_VERIFIED` | Authenticated but not allowed |
 | 404 | `LISTING_NOT_FOUND`, `IMAGE_NOT_FOUND` | Resource does not exist or is not visible |
 | 409 | `INVALID_STATE_TRANSITION`, `ALREADY_PUBLISHED`, `EMAIL_ALREADY_REGISTERED` | Conflict with current state |
 | 413 | `PAYLOAD_TOO_LARGE` | JSON request body exceeds 1 MiB or raw image upload exceeds the image limit; S3 upload failures are separate |
@@ -212,8 +213,9 @@ All auth endpoints return the standard error envelope on failure. Auth responses
 - Email is normalized to lowercase and must be unique (`409 EMAIL_ALREADY_REGISTERED`).
 - Password: 12–128 characters; rejected if it equals the email or display name.
 - Creates a `user` with `role: "user"`. Promote to `agent` via the admin API or a seed script.
-- Creates an `email_jobs` row and queues a verification email (24-hour token) for the public Lambda, which sends it through Gmail SMTP. When `EMAIL_SENDER_FUNCTION_NAME` is not configured, non-production environments log the token instead. Verification is not required to log in in the MVP; `emailVerified` is informational.
-- Returns `201` with the auth response.
+- Creates an `email_jobs` row and queues a verification email (24-hour token) for the public Lambda, which sends it through Gmail SMTP. When `EMAIL_SENDER_FUNCTION_NAME` is not configured, non-production environments log the token instead.
+- Does not create a session. The account cannot log in or call protected routes until `POST /auth/verify-email` succeeds.
+- Returns `202` with `{ "message": "Check your email to verify your account." }`.
 
 ### `POST /auth/login`
 
@@ -225,6 +227,7 @@ All auth endpoints return the standard error envelope on failure. Auth responses
 - Unknown email and wrong password both return `401 INVALID_CREDENTIALS` after the same scrypt work.
 - A new refresh-token family (`sid`) is created per login.
 - `403 ACCOUNT_DISABLED` when `users.status = 'disabled'`.
+- `403 EMAIL_NOT_VERIFIED` when `email_verified_at` is null; the password is still verified first.
 - `429 ACCOUNT_LOCKED` while `locked_until` is in the future.
 
 ### `POST /auth/refresh`
@@ -236,6 +239,7 @@ All auth endpoints return the standard error envelope on failure. Auth responses
 - Returns `200` with a new access token and a new refresh token; the presented token is revoked in the same transaction.
 - If the presented token is already revoked, revoke every token in its family and return `401 TOKEN_REVOKED`.
 - `401 TOKEN_EXPIRED` when past `expires_at`; `401 TOKEN_INVALID` when the hash is unknown.
+- `403 ACCOUNT_DISABLED` or `403 EMAIL_NOT_VERIFIED` when the account is disabled or unverified.
 
 ### `POST /auth/logout`
 
@@ -451,6 +455,10 @@ The implementation reads the existing `locations` table. A curated dataset and i
 }
 ```
 
+### Account profile updates
+
+`PATCH /me` (bearer, verified account) accepts `displayName` and/or `email` with no unknown fields. Changing `email` clears `email_verified_at`, increments `token_version`, revokes all refresh tokens, and queues a verification email to the new address; the user must verify the new address and log in again. `PATCH /me/password` accepts `currentPassword` and `newPassword`, verifies the current password, bumps `token_version`, and revokes all refresh tokens. Both return the updated profile or `204` respectively.
+
 ## API Gateway integration
 
 Every route uses a Lambda proxy integration (`AWS_PROXY`, payload format `2.0`). API Gateway performs no request validation, mapping templates, or response models; the handler validates input and serializes output. The integration blocks are therefore shared, and only the method request, route target, and success status differ per route.
@@ -542,9 +550,9 @@ The handler returns a proxy response; there are no mapping templates:
 | Method | Path | Success | Errors |
 | --- | --- | --- | --- |
 | `GET` | `/health` | `200` | — |
-| `POST` | `/auth/register` | `201` | `400`, `409` |
+| `POST` | `/auth/register` | `202` | `400`, `409` |
 | `POST` | `/auth/login` | `200` | `400`, `401`, `403` |
-| `POST` | `/auth/refresh` | `200` | `400`, `401` |
+| `POST` | `/auth/refresh` | `200` | `400`, `401`, `403` |
 | `POST` | `/auth/logout` | `204` | `401` |
 | `POST` | `/auth/forgot-password` | `202` | `400` |
 | `POST` | `/auth/reset-password` | `204` | `400` |
