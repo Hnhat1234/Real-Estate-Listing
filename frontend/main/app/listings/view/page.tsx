@@ -3,9 +3,10 @@
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useState } from "react";
+import { ListingLabels } from "@/components/ListingLabels";
 import { ListingStatusBadge } from "@/components/ListingStatusBadge";
 import { ApiError, apiRequest } from "@/lib/api";
-import { formatAddress, formatPrice } from "@/lib/format";
+import { formatAddress, formatListingType, formatPrice } from "@/lib/format";
 import { alertErrorClass } from "@/lib/ui";
 import type { ListingDetail } from "@/lib/types";
 
@@ -86,8 +87,11 @@ function ListingDetailContent() {
   }
 
   const [coverImage, ...moreImages] = listing.images;
+  const hasLabels =
+    (listing.labels.Property?.length ?? 0) + (listing.labels.Room?.length ?? 0) > 0;
   const specs = [
     { label: "Type", value: listing.propertyType },
+    { label: "Listing type", value: formatListingType(listing.listingType) },
     { label: "Bedrooms", value: listing.bedrooms ?? "—" },
     { label: "Bathrooms", value: listing.bathrooms ?? "—" },
     { label: "Area", value: listing.areaSqm != null ? `${listing.areaSqm} m²` : "—" },
@@ -183,6 +187,13 @@ function ListingDetailContent() {
               ))}
             </dl>
           </section>
+
+          {hasLabels && (
+            <section className="flex flex-col gap-3">
+              <h2 className="text-base font-semibold text-ink">Features</h2>
+              <ListingLabels labels={listing.labels} />
+            </section>
+          )}
 
           <section className="flex flex-col gap-3">
             <h2 className="text-base font-semibold text-ink">Address</h2>

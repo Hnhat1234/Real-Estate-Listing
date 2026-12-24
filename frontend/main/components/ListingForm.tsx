@@ -4,6 +4,7 @@ import { useState, type FormEvent } from "react";
 import { LocationPicker } from "@/components/LocationPicker";
 import { ApiError } from "@/lib/api";
 import { alertErrorClass, buttonPrimary, inputClass, labelClass } from "@/lib/ui";
+import { LISTING_TYPE_OPTIONS } from "@/lib/format";
 import type { ListingDetail, ListingInput } from "@/lib/types";
 
 const PROPERTY_TYPES = ["apartment", "house", "land", "office"];
@@ -19,6 +20,7 @@ export function ListingForm({ initial, submitLabel, pendingLabel, onSubmit }: Li
   const [title, setTitle] = useState(initial?.title ?? "");
   const [description, setDescription] = useState(initial?.description ?? "");
   const [propertyType, setPropertyType] = useState(initial?.propertyType ?? "apartment");
+  const [listingType, setListingType] = useState(initial?.listingType ?? "for_sale");
   const [priceAmount, setPriceAmount] = useState(
     initial ? String(initial.priceAmount) : "",
   );
@@ -58,6 +60,7 @@ export function ListingForm({ initial, submitLabel, pendingLabel, onSubmit }: Li
       title: title.trim(),
       description: description.trim(),
       propertyType,
+      listingType,
       priceAmount: Number(priceAmount),
       currency: currency.trim().toUpperCase(),
       address,
@@ -112,7 +115,7 @@ export function ListingForm({ initial, submitLabel, pendingLabel, onSubmit }: Li
             />
           </div>
 
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div className="flex flex-col gap-1.5">
               <label htmlFor="propertyType" className={labelClass}>
                 Property type
@@ -130,6 +133,26 @@ export function ListingForm({ initial, submitLabel, pendingLabel, onSubmit }: Li
                 ))}
               </select>
             </div>
+            <div className="flex flex-col gap-1.5">
+              <label htmlFor="listingType" className={labelClass}>
+                Listing type
+              </label>
+              <select
+                id="listingType"
+                value={listingType}
+                onChange={(event) => setListingType(event.target.value)}
+                className={inputClass}
+              >
+                {LISTING_TYPE_OPTIONS.map((option) => (
+                  <option key={option.value} value={option.value}>
+                    {option.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div className="flex flex-col gap-1.5">
               <label htmlFor="priceAmount" className={labelClass}>
                 Price

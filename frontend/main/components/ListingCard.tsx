@@ -1,7 +1,8 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
+import { ListingLabels } from "@/components/ListingLabels";
 import { ListingStatusBadge } from "@/components/ListingStatusBadge";
-import { formatAddress, formatPrice } from "@/lib/format";
+import { formatAddress, formatListingType, formatPrice } from "@/lib/format";
 import type { ListingSummary } from "@/lib/types";
 
 interface ListingCardProps {
@@ -35,6 +36,9 @@ export function ListingCard({ listing, actions }: ListingCardProps) {
           <span className="absolute left-3 top-3">
             <ListingStatusBadge status={listing.status} />
           </span>
+          <span className="absolute right-3 top-3 rounded-xs bg-surface/90 px-2 py-0.5 text-[11px] font-medium text-ink">
+            {formatListingType(listing.listingType)}
+          </span>
         </div>
         <div className="flex flex-1 flex-col gap-3 p-4">
           <div className="flex flex-col gap-1">
@@ -43,6 +47,7 @@ export function ListingCard({ listing, actions }: ListingCardProps) {
             </h2>
             <p className="text-sm text-ink-soft">{formatAddress(listing.address)}</p>
           </div>
+          <ListingLabels labels={listing.labels} />
           <p className="mt-auto font-display text-xl leading-none text-ink">
             {formatPrice(listing.priceAmount, listing.currency)}
           </p>

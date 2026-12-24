@@ -14,3 +14,13 @@ export function formatAddress(address: AddressLike): string {
 export function formatPrice(amount: number, currency: string): string {
   return `${amount.toLocaleString("en-US")} ${currency}`;
 }
+
+export const LISTING_TYPE_OPTIONS = [
+  { value: "for_rent", label: "For Rent" },
+  { value: "for_sale", label: "For Sale" },
+  { value: "transfer", label: "Transfer" },
+];
+
+export function formatListingType(value: string): string {
+  return LISTING_TYPE_OPTIONS.find((option) => option.value === value)?.label ?? value;
+}

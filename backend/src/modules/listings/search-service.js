@@ -94,18 +94,10 @@ function searchSelectSql(filters) {
       LIMIT 1
     ) ci ON true
     LEFT JOIN LATERAL (
-      SELECT array_agg(name ORDER BY confidence DESC) AS labels
-      FROM (
-        SELECT name, confidence
-        FROM (
-          SELECT DISTINCT ON (lower(il.name)) il.name, il.confidence
-          FROM image_labels il
-          WHERE il.image_id = ci.id
-          ORDER BY lower(il.name), il.confidence DESC
-        ) distinct_labels
-        ORDER BY confidence DESC
-        LIMIT 5
-      ) top_labels
+      SELECT array_agg(DISTINCT il.name) AS labels
+      FROM listing_images li
+      JOIN image_labels il ON il.image_id = li.id
+      WHERE li.listing_id = l.id AND li.status = 'ready'
     ) lbl ON true
     WHERE ${filters.conditions.join(' AND ')}
   `;

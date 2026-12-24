@@ -10,6 +10,7 @@ const {
   validateReorderImages,
 } = require('../src/modules/listings/validation');
 const { isModerationBlocked } = require('../src/lib/rekognition');
+const { standardizeLabels } = require('../src/modules/listings/labels');
 
 const validListing = {
   title: '2-bedroom apartment near the river',
@@ -150,4 +151,30 @@ test('moderation helper blocks labels at or above the threshold', () => {
   assert.equal(isModerationBlocked([{ confidence: 80 }], 80), true);
   assert.equal(isModerationBlocked([{ confidence: 79.9 }], 80), false);
   assert.equal(isModerationBlocked([], 80), false);
+});
+
+test('listing type defaults and validates for create and update', () => {
+  assert.equal(validateCreateListing(validListing).listingType, 'for_sale');
+  assert.equal(
+    validateCreateListing({ ...validListing, listingType: 'for_rent' }).listingType,
+    'for_rent',
+  );
+  assert.throws(
+    () => validateCreateListing({ ...validListing, listingType: 'lease' }),
+    /listingType/,
+  );
+  assert.equal(validateUpdateListing({ listingType: 'transfer' }).listingType, 'transfer');
+  assert.throws(() => validateUpdateListing({ listingType: 'lease' }), /listingType/);
+});
+
+test('standardizeLabels groups Rekognition labels into the listing taxonomy', () => {
+  assert.deepEqual(
+    standardizeLabels(['Couch', 'Bed', 'Furniture', 'Room', 'Bedroom', 'Loft', 'Bathroom']),
+    {
+      Property: ['Bed', 'Furniture'],
+      Room: ['Room', 'Bedroom', 'Loft', 'Bathroom'],
+    },
+  );
+  assert.deepEqual(standardizeLabels(['bed', 'unknown']), { Property: ['Bed'], Room: [] });
+  assert.deepEqual(standardizeLabels(undefined), { Property: [], Room: [] });
 });
