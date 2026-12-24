@@ -237,5 +237,27 @@ describe('listing APIs with PostgreSQL/PostGIS', { skip: process.env.RUN_LISTING
     }, false);
     assert.equal(blockedLogin.status, 403);
     assert.equal(blockedLogin.body.error.code, 'EMAIL_NOT_VERIFIED');
+
+    const legacyToken = 'legacy-verify-token';
+    await db.query(
+      `INSERT INTO one_time_tokens (id,user_id,purpose,token_hash,expires_at)
+       VALUES ($1,$2,'email_verification',$3,now()+interval '1 day')`,
+      [randomUUID(), unverified.id, sha256Hex(legacyToken)],
+    );
+    const resend = await request('POST', '/auth/resend-verification', {
+      email: 'legacy@example.test',
+    }, false);
+    assert.equal(resend.status, 202);
+    const legacyJob = (await db.query(
+      'SELECT user_id, pending_registration_id FROM email_jobs WHERE recipient_email=$1',
+      ['legacy@example.test'],
+    )).rows[0];
+    assert.equal(legacyJob.user_id, unverified.id);
+    assert.equal(legacyJob.pending_registration_id, null);
+    const legacyVerified = await request('POST', '/auth/verify-email', {
+      token: legacyToken,
+    }, false);
+    assert.equal(legacyVerified.status, 204);
+    assert.ok((await db.query('SELECT email_verified_at FROM users WHERE id=$1', [unverified.id])).rows[0].email_verified_at);
   });
 });

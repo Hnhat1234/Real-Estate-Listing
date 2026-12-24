@@ -1,4 +1,5 @@
 const s3 = require('../../lib/s3');
+const { standardizeLabels } = require('./labels');
 
 function toIso(value) {
   return value == null ? null : new Date(value).toISOString();
@@ -31,6 +32,7 @@ function serializeSummary(row) {
     id: row.id,
     title: row.title,
     propertyType: row.property_type,
+    listingType: row.listing_type,
     status: row.status,
     priceAmount: Number(row.price_amount),
     currency: row.currency,
@@ -40,7 +42,7 @@ function serializeSummary(row) {
     address: serializeSummaryAddress(row),
     location: { lat: Number(row.lat), lng: Number(row.lng) },
     coverImageUrl: null,
-    labels: Array.isArray(row.labels) ? row.labels : [],
+    labels: standardizeLabels(row.labels),
     publishedAt: toIso(row.published_at),
   };
   if (row.distance_m != null) {
@@ -74,12 +76,16 @@ function serializeImage(row) {
 }
 
 function serializeDetail(row, images) {
+  const labelNames = images.flatMap((image) =>
+    image.labels.map((label) => label.name),
+  );
   return {
     id: row.id,
     ownerId: row.owner_id,
     title: row.title,
     description: row.description ?? null,
     propertyType: row.property_type,
+    listingType: row.listing_type,
     status: row.status,
     priceAmount: Number(row.price_amount),
     currency: row.currency,
@@ -88,6 +94,7 @@ function serializeDetail(row, images) {
     areaSqm: toNumberOrNull(row.area_sqm),
     address: serializeFullAddress(row),
     location: { lat: Number(row.lat), lng: Number(row.lng) },
+    labels: standardizeLabels(labelNames),
     publishedAt: toIso(row.published_at),
     createdAt: toIso(row.created_at),
     updatedAt: toIso(row.updated_at),

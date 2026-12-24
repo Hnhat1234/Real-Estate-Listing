@@ -74,6 +74,8 @@ describe('admin account and listing APIs with PostgreSQL', { skip: process.env.R
     const listingSchema = baseline.slice(baseline.indexOf('CREATE TABLE listings'), baseline.indexOf('CREATE INDEX listings_location_gix'));
     // Admin moderation operates on metadata; spatial queries are tested separately.
     await db.query(listingSchema.replace(/^.*location\s+geography.*\r?\n/m, ''));
+    await db.query("CREATE TYPE listing_type AS ENUM ('for_rent', 'for_sale', 'transfer')");
+    await db.query("ALTER TABLE listings ADD COLUMN listing_type listing_type NOT NULL DEFAULT 'for_sale'");
     await db.query(fs.readFileSync(path.join(__dirname, '../../database/migrations/0002_listing_admin_audit.sql'), 'utf8'));
     await db.query("CREATE TYPE image_status AS ENUM ('pending','ready','rejected')");
     await db.query(baseline.slice(baseline.indexOf('CREATE TABLE listing_images'), baseline.indexOf('CREATE TABLE locations')));
