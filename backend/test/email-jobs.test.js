@@ -51,9 +51,10 @@ test('email jobs enqueue asynchronous invocations with the sender job payload', 
 
   process.env.EMAIL_SENDER_FUNCTION_NAME = 'test-email-sender';
   const { LambdaClient } = await import('@aws-sdk/client-lambda');
-  const send = t.mock.method(LambdaClient.prototype, 'send', async (command) => {
+  const send = t.mock.method(LambdaClient.prototype, 'send', async (command, options) => {
     assert.equal(command.input.FunctionName, 'test-email-sender');
     assert.equal(command.input.InvocationType, 'Event');
+    assert.ok(options?.abortSignal instanceof AbortSignal);
     assert.deepEqual(
       JSON.parse(command.input.Payload.toString()),
       { operation: 'email.send', jobId, ...message },

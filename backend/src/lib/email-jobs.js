@@ -5,6 +5,13 @@ const { uuidv7 } = require('./tokens');
 
 let client;
 
+const DEFAULT_INVOKE_TIMEOUT_MS = 5000;
+
+function invokeTimeoutMs() {
+  const value = Number(process.env.EMAIL_INVOKE_TIMEOUT_MS);
+  return Number.isFinite(value) && value > 0 ? value : DEFAULT_INVOKE_TIMEOUT_MS;
+}
+
 function escapeHtml(value) {
   return String(value)
     .replace(/&/g, '&amp;')
@@ -92,7 +99,7 @@ async function enqueueEmail(jobId, message) {
     FunctionName: functionName,
     InvocationType: 'Event',
     Payload: Buffer.from(JSON.stringify({ operation: 'email.send', jobId, ...message })),
-  }));
+  }), { abortSignal: AbortSignal.timeout(invokeTimeoutMs()) });
   if (result.StatusCode !== 202) throw new Error('Email invocation was not accepted.');
 }
 
