@@ -167,6 +167,29 @@ CREATE TABLE one_time_tokens (
 
 - Reset tokens expire in 1 hour; verification tokens in 24 hours.
 - Consumption is `UPDATE … SET used_at = now() WHERE token_hash = $1 AND used_at IS NULL AND expires_at > now() RETURNING user_id`, so concurrent use is safe.
+
+### `email_jobs`
+
+Queued email delivery records written by the private Lambda and completed by the public Lambda.
+
+```sql
+CREATE TABLE email_jobs (
+  id              uuid PRIMARY KEY,
+  user_id         uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  purpose         one_time_token_purpose NOT NULL,
+  recipient_email text NOT NULL,
+  status          text NOT NULL DEFAULT 'queued'
+                  CHECK (status IN ('queued', 'sent', 'failed')),
+  error           text,
+  created_at      timestamptz NOT NULL DEFAULT now(),
+  updated_at      timestamptz NOT NULL DEFAULT now(),
+  sent_at         timestamptz
+);
+```
+
+- Jobs store metadata only; raw tokens are passed in the asynchronous Lambda invocation payload and only their SHA-256 hashes live in `one_time_tokens`.
+- The public Lambda sends through Gmail SMTP and reports `sent` or `failed` back through the `email.complete` IAM operation; `sent` rows are not overwritten.
+- Index `(user_id, purpose, created_at DESC)` supports rate-limit and history queries; a partial index on `status = 'queued'` supports pending work.
 - The per-email reset rate limit (3/hour) is enforced by counting rows for that user with `purpose = 'password_reset'` and `created_at > now() - interval '1 hour'` — no separate counter table.
 
 ### `listings`
@@ -409,3 +432,7 @@ Migration `0003_image_moderation.sql` extends `listing_images` with `processing_
 `image_admin_audit` records actor, image ID, listing ID, action, previous/new image status, reason, generation, request ID, and time. The image ID is retained without a foreign key so that deleting an image preserves its audit trail. The listing and actor reference their existing tables. An index on image ID and timestamp supports history lookup.
 
 Workers and Admin mutations lock the listing before the image and update state transactionally. Workers skip completed images, manual decisions, and stale generations. An Admin holds its account row under a shared lock while applying a decision. Rejected sources are retained in private S3 storage for review. Explicit image deletion still removes the source and image row.
+
+## Email jobs
+
+Migration `0004_email_jobs.sql` adds `email_jobs`. The private Lambda creates the row in the same transaction as the `one_time_tokens` row; after commit it invokes the public Lambda asynchronously. The public Lambda sends via Gmail SMTP and calls the private Lambda's `email.complete` operation to set `status`, `sent_at`, and `error`. Failed dispatches are recorded as `failed` with a bounded error message; a later successful completion may update them to `sent`.

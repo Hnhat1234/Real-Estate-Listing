@@ -32,6 +32,8 @@ services:
       AUTH_JWT_ISSUER: ${AUTH_JWT_ISSUER:-real-estate-api}
       AUTH_JWT_AUDIENCE: ${AUTH_JWT_AUDIENCE:-real-estate-web}
       WEB_ORIGIN: ${WEB_ORIGIN:-http://localhost:3000}
+      SITE_URL: ${SITE_URL:-http://localhost:3000}
+      EMAIL_SENDER_FUNCTION_NAME: ${EMAIL_SENDER_FUNCTION_NAME:-}
       AWS_REGION: ${AWS_REGION:-}
       AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
       AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}

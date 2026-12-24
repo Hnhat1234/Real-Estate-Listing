@@ -8,12 +8,14 @@ const {
 } = require('@aws-sdk/client-s3');
 const { getSignedUrl } = require('@aws-sdk/s3-request-presigner');
 const { analyzeImage } = require('./rekognition');
+const { sendEmail } = require('./mailer');
 
 const region = process.env.REGION || process.env.AWS_DEFAULT_REGION || 'us-east-1';
 const lambda = new LambdaClient({ region });
 const s3 = new S3Client({ region });
 
 const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
+const uuidPattern = new RegExp(`^${UUID}$`);
 const imageKey = new RegExp(`^listings/${UUID}/${UUID}\\.(jpg|jpeg|png|webp)$`, 'i');
 const uploadRoute = /^POST (?:\/v1)?\/listings\/\{id\}\/images\/upload$/;
 const imageRoutes = [
@@ -100,7 +102,7 @@ async function invokeDatabase(payload) {
     Payload: Buffer.from(JSON.stringify(payload)),
   }));
   if (result.StatusCode !== 200 || result.FunctionError) {
-    throw new Error('Image backend invocation failed.');
+    throw new Error('Backend invocation failed.');
   }
   return JSON.parse(Buffer.from(result.Payload).toString('utf8'));
 }
@@ -382,11 +384,51 @@ async function handleHttp(event, context) {
   }
 }
 
+function isValidEmail(value) {
+  return typeof value === 'string' && value.length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value);
+}
+
+async function processEmail(job) {
+  const jobId = job?.jobId;
+  const to = job?.to;
+  const subject = job?.subject;
+  const text = job?.text;
+  const html = job?.html;
+  if (
+    !uuidPattern.test(jobId || '') ||
+    !isValidEmail(to) ||
+    typeof subject !== 'string' || subject.trim().length === 0 ||
+    typeof text !== 'string' || text.trim().length === 0 ||
+    (html !== undefined && typeof html !== 'string')
+  ) {
+    throw new Error('Invalid email job.');
+  }
+
+  let status = 'sent';
+  let error = null;
+  try {
+    await sendEmail({ to, subject, text, html });
+  } catch (err) {
+    status = 'failed';
+    error = String(err?.message || 'Email delivery failed.').slice(0, 1000);
+  }
+
+  try {
+    await invokeDatabase({ operation: 'email.complete', jobId, status, error });
+  } catch (err) {
+    console.error('Email job completion failed', err.name);
+  }
+
+  if (status !== 'sent') console.error('Email delivery failed', error);
+  return { ok: status === 'sent', jobId, status };
+}
+
 async function handler(event, context) {
   if (event.requestContext?.http) return handleHttp(event, context);
   if (event.operation === 'image.process') {
     return processImage({ imageId: event.imageId, processingVersion: event.processingVersion });
   }
+  if (event.operation === 'email.send') return processEmail(event);
   if (event.Event === 's3:TestEvent') return;
   if (!Array.isArray(event.Records)) throw new Error('Expected an image route, job or S3 notification.');
   const results = [];

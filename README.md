@@ -54,7 +54,7 @@ flowchart LR
   end
 ```
 
-CloudFront fronts the website bucket, image bucket, and API Gateway. API Gateway invokes the backend Lambda inside the VPC (direct RDS access, no RDS Proxy) for auth, listing/search/admin APIs, and database work, and the public image Lambda outside the VPC for image upload/object and processing routes. The public image Lambda is the only function that interacts with S3 and Rekognition (presigned uploads, media object checks/reads/deletes, and `DetectLabels`/`DetectModerationLabels`); it invokes the private backend for authentication, authorization, and database reads/writes. The browser uploads photos directly to S3, and S3 `ObjectCreated` events under `listings/` also trigger the public image Lambda. See [AWS architecture](docs/AWS.md).
+CloudFront fronts the website bucket, image bucket, and API Gateway. API Gateway invokes the backend Lambda inside the VPC (direct RDS access, no RDS Proxy) for auth, listing/search/admin APIs, and database work, and the public Lambda outside the VPC for image upload/object and processing routes. The public Lambda is the only function that interacts with S3, Rekognition, and Gmail SMTP (presigned uploads, media object checks/reads/deletes, `DetectLabels`/`DetectModerationLabels`, and queued verification/reset emails); it invokes the private backend for authentication, authorization, and database reads/writes, including email job completion. The browser uploads photos directly to S3, and S3 `ObjectCreated` events under `listings/` also trigger the public Lambda. See [AWS architecture](docs/AWS.md).
 
 ## Directory Structure
 
@@ -66,7 +66,7 @@ backend/      Node.js Lambda service
 frontend/     Next.js app (static build for S3)
 docs/         Architecture, design, and operational documentation
 scripts/      Local development and release helper scripts
-public_lambda/ Public Lambda for S3 uploads/objects and Rekognition (image routes).
+public_lambda/ Public Lambda for S3 uploads/objects, Rekognition, and Gmail SMTP email jobs.
 ```
 
 ## Getting Started
@@ -94,6 +94,10 @@ Environment variables:
 | `AUTH_JWT_ISSUER` / `AUTH_JWT_AUDIENCE` | backend | Token `iss` / `aud` claims |
 | `ACCESS_TOKEN_TTL_SECONDS` | backend | Access token lifetime (default 900) |
 | `REFRESH_TOKEN_TTL_DAYS` | backend | Refresh token lifetime (default 30) |
+| `SITE_URL` | backend | Public site origin used in email links (default `WEB_ORIGIN`) |
+| `EMAIL_SENDER_FUNCTION_NAME` | backend | Public Lambda function name that sends email jobs |
+| `GMAIL_USER` | public_lambda | Gmail address used as the SMTP sender |
+| `GMAIL_APP_PASSWORD` | public_lambda | Gmail app password for SMTP authentication |
 | `REKOGNITION_MIN_CONFIDENCE` | backend | Label confidence cutoff (default 75) |
 | `MODERATION_BLOCK_THRESHOLD` | backend | Moderation action cutoff (default 80) |
 | `LOG_LEVEL` | backend | `debug` / `info` / `warn` / `error` |

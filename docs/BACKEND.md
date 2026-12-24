@@ -42,8 +42,9 @@ backend/
 │   ├── db/
 │   │   └── migrate.js        # Migration loader, runner, status, advisory lock, CLI
 │   ├── lib/
-│   │   ├── config.js         # Environment parsing (db, jwt, password, login, media, rekognition)
+│   │   ├── config.js         # Environment parsing (db, jwt, password, login, media, email, rekognition)
 │   │   ├── db.js             # Lazy pg Pool (max 1) connecting directly to RDS, withTransaction, closePool
+│   │   ├── email-jobs.js     # Email job rows, verification/reset templates, async dispatch, job completion
 │   │   ├── errors.js         # AppError + validation/invalid-credentials/forbidden/not-found/conflict helpers
 │   │   ├── image-jobs.js     # Versioned asynchronous worker delivery
 │   │   ├── image-processing.js # AWS analysis outside transactions; guarded result persistence
@@ -65,7 +66,7 @@ backend/
 │       │   └── validation.js # User IDs, filters, cursor, and mutation payloads
 │       ├── auth/
 │       │   └── routes.js     # /auth/register, login, refresh, logout, forgot-password,
-│       │                     # reset-password, verify-email, and GET /me
+│       │                     # reset-password, verify-email, resend-verification, and GET /me
 │       ├── locations/
 │       │   ├── routes.js     # Public location autocomplete
 │       │   ├── service.js    # Lookup search, ranking, and coordinate projection
@@ -82,6 +83,7 @@ backend/
 └── test/
     ├── admin-users.test.js      # Admin account/listing validation and PostgreSQL integration tests
     ├── auth-utils.test.js       # password, JWT, and token helper tests
+    ├── email-jobs.test.js       # email templates, async sender dispatch, and job completion validation
     ├── health.test.js           # Lambda handler health tests (direct and stage-prefixed paths)
     ├── http-errors.test.js      # Oversized and malformed JSON errors
     ├── image-jobs.test.js       # Worker delivery and configuration errors
@@ -96,7 +98,7 @@ Notes:
 
 - Admin account, listing, and image administration and location suggestions are implemented. Curated location data still needs to be imported.
 - Auth routes contain handlers directly. Listing services separate listing management, search, and images; shared lookups and serializers avoid duplicate SQL projections and response mapping. Existing callers use `service.js` as the public entry point.
-- `lambda.js` is the private API Lambda entry (auth, listing/search/admin APIs, and database work). `public_lambda/handler.js` handles the image upload/object and processing routes plus S3 events, and is the only function that interacts with S3 and Rekognition. `migrate.js` is the migration Lambda entry.
+- `lambda.js` is the private API Lambda entry (auth, listing/search/admin APIs, and database work), including the `email.complete` IAM operation. `public_lambda/handler.js` handles the image upload/object and processing routes, S3 events, and `email.send` jobs; it is the only function that interacts with S3, Rekognition, and Gmail SMTP. `migrate.js` is the migration Lambda entry.
 - The database connection is a module-scoped `pg.Pool` (max 1) connecting directly to the private RDS PostgreSQL/PostGIS endpoint using env credentials; no RDS Proxy is used.
 
 ## Guest — Public APIs
@@ -109,9 +111,10 @@ Authenticated roles can also use these public APIs.
 | `GET /listings/{id}` | View listing information, images, and labels. | `200`, or `404` for an inaccessible listing | ☑ Implemented · FE_11 |
 | `POST /auth/register` | Register with `email`, `password`, and `displayName`. | `201` account and tokens | ☑ Implemented · FE_01 |
 | `POST /auth/login` | Log in with `email` and `password`. | `200` account and tokens | ☑ Implemented · FE_02 |
-| `POST /auth/forgot-password` | Request a password reset using `email`. | `202` generic message | ☑ API and tokens implemented, email delivery pending · FE_05 |
+| `POST /auth/forgot-password` | Request a password reset using `email`. | `202` generic message | ☑ Implemented · FE_05 |
 | `POST /auth/reset-password` | Reset the password with `token` and `newPassword`. | `204` | ☑ Implemented · FE_06 |
-| `POST /auth/verify-email` | Verify the account using an email verification `token`. | `204` | ☑ API implemented, email delivery and dedicated verification page pending · FE_07 |
+| `POST /auth/verify-email` | Verify the account using an email verification `token`. | `204` | ☑ Implemented · FE_07 |
+| `POST /auth/resend-verification` | Request another verification email using `email`. | `202` generic message | ☑ Implemented · FE_07 |
 | `GET /locations/suggest` | Find locations by `q`, bounded by `limit`. | `200` locations and coordinates | ☑ Implemented · FE_12 |
 
 Location suggestions use the existing `locations` table and return `{ data: [{ city, state, country, lat, lng }] }`. The limit accepts 1-20, defaults to 10, and returns at most that many results. The repository does not include a location dataset or import script yet; an empty table returns an empty list. Coordinates selected on a map can also be used for radius search.
@@ -128,13 +131,13 @@ Location suggestions use the existing `locations` table and return `{ data: [{ c
   1. Guest opens `/register` and submits `email`, `password`, and `displayName`.
   2. Client validates the fields and calls `POST /auth/register`.
   3. Server normalizes email, checks password rules (12–128 chars, not equal to email/display name), hashes the password with scrypt, and creates a user with `role = user`, `status = active`, `token_version = 1`.
-  4. Server creates a 24-hour `email_verification` one-time token, creates a refresh-token family, and signs a 15-minute access token.
+  4. Server creates a 24-hour `email_verification` one-time token, stores an `email_jobs` row, and invokes the public Lambda asynchronously to send `{SITE_URL}/verify-email?token=...`; it also creates a refresh-token family and signs a 15-minute access token.
   5. Server returns `201` with `{ user, accessToken, refreshToken, tokenType, expiresIn }`; client stores the session and redirects to `/dashboard`.
 - **Exception Flow:**
   - Invalid/missing/unknown fields, invalid email, bad password length, or password equal to email/display name → `400 VALIDATION_FAILED` with field details.
   - Duplicate email → `409 EMAIL_ALREADY_REGISTERED`.
-  - Verification email delivery is not configured yet; in non-production the token is logged for development. Missing SES configuration does not fail registration.
-  - Database or token-signing failure → `500 INTERNAL_ERROR`.
+  - When `EMAIL_SENDER_FUNCTION_NAME` is not configured, non-production environments log the token instead of sending, and the job is marked failed; missing sender configuration does not fail registration.
+  - Database, token-signing, or email-dispatch failure → the registration response is unaffected by email delivery failures; database or token-signing failures return `500 INTERNAL_ERROR`.
 
 ### FE_02 — Login
 
@@ -168,12 +171,12 @@ Location suggestions use the existing `locations` table and return `{ data: [{ c
 - **Flow:**
   1. Guest opens `/forgot-password` and submits email.
   2. Client calls `POST /auth/forgot-password` with the normalized email.
-  3. If the account exists and has fewer than 3 `password_reset` tokens created in the last hour, server creates a 1-hour single-use reset token (SHA-256 hash stored).
+  3. If the account exists and has fewer than 3 `password_reset` tokens created in the last hour, server creates a 1-hour single-use reset token (SHA-256 hash stored) and an `email_jobs` row, then queues `{SITE_URL}/reset-password?token=...` through the public Lambda.
   4. Server always returns `202` with a generic message; UI shows "If the account exists, a reset link has been sent."
 - **Exception Flow:**
   - Invalid email/body → `400 VALIDATION_FAILED`.
   - Unknown email or rate limit reached (3 per hour) → no token is created but response is still `202` to prevent account enumeration.
-  - Email delivery is not configured yet; in non-production the reset token is logged for development.
+  - When `EMAIL_SENDER_FUNCTION_NAME` is not configured, non-production environments log the reset token for development, and the job is marked failed.
   - Database failure → `500 INTERNAL_ERROR`.
 
 ### FE_06 — Reset password
@@ -198,21 +201,23 @@ Location suggestions use the existing `locations` table and return `{ data: [{ c
 
 ### FE_07 — Verify email
 
-- [x] Backend implemented.
+- [x] Backend and `/verify-email` page implemented.
 
 - **Feature_id:** FE_07
 - **Name:** Email verification
 - **Role:** Guest (with a verification token)
 - **Depend on:** FE_01 (verification token issued at registration), `one_time_tokens`/`users` tables
 - **Flow:**
-  1. Guest follows the verification link carrying a token and the client calls `POST /auth/verify-email` with `{ token }`.
+  1. Guest follows the verification link (`{SITE_URL}/verify-email?token=...`); the `/verify-email` page calls `POST /auth/verify-email` with `{ token }`.
   2. Server looks up the matching `email_verification` token by hash.
   3. If unused and unexpired, server marks the token used and sets `users.email_verified_at` (preserving an existing value).
   4. Server returns `204`; profile displays `emailVerified: true`.
+  5. Resend: `POST /auth/resend-verification` accepts `{ email }` and always returns `202`; an active unverified account receives a fresh 24-hour token and email job, limited to 3 verification tokens per hour.
 - **Exception Flow:**
   - Missing/invalid token → `400 VALIDATION_FAILED` (`Invalid verification token.`).
   - Expired token → `400 VALIDATION_FAILED` (`Verification token has expired.`).
   - Already-used token → `204` (idempotent).
+  - Email delivery is queued through the public Lambda and falls back to logging the token in non-production when `EMAIL_SENDER_FUNCTION_NAME` is unset.
   - Database failure → `500 INTERNAL_ERROR`.
 
 ### FE_09 — View estate listings
@@ -662,7 +667,7 @@ System entry points for event triggers and deployment
 
 ### Email and account completion
 
-Registration, password recovery, password reset, and email verification APIs have token handling. SES email delivery remains to be implemented to complete the user flows. `SES_FROM_EMAIL` currently suppresses development token logging. A resend-verification API can follow once delivery and rate limiting are available.
+Registration, password recovery, password reset, email verification, and resend-verification APIs store `email_jobs` rows in the private database. The private Lambda invokes the public Lambda asynchronously with `{ operation: "email.send", jobId, to, subject, text, html }`; the public Lambda sends through Gmail SMTP using `GMAIL_USER` and `GMAIL_APP_PASSWORD` and reports `{ operation: "email.complete", jobId, status, error }` back to the private Lambda to update job state. Email links target `{SITE_URL}/verify-email?token=...` and `{SITE_URL}/reset-password?token=...`. When `EMAIL_SENDER_FUNCTION_NAME` is unset, non-production environments log tokens and mark the job failed. Raw tokens are never stored in `email_jobs`; they are passed in the asynchronous invocation payload while only SHA-256 hashes live in `one_time_tokens`.
 
 ### Proposed implementation order
 
@@ -715,9 +720,12 @@ Registration, password recovery, password reset, and email verification APIs hav
 | `REKOGNITION_MIN_CONFIDENCE` | `75` |
 | `MODERATION_MIN_CONFIDENCE` | `60` |
 | `MODERATION_BLOCK_THRESHOLD` | `80` |
-| `SES_FROM_EMAIL` | Presence suppresses dev token logging |
+| `SITE_URL` | Public site origin for email links (defaults to `WEB_ORIGIN`) |
+| `EMAIL_SENDER_FUNCTION_NAME` | Public Lambda function name invoked to send email jobs (private backend) |
+| `GMAIL_USER` | Gmail SMTP sender account (public Lambda) |
+| `GMAIL_APP_PASSWORD` | Gmail SMTP app password (public Lambda) |
 
-The database pool uses its configured `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, and `DB_PASSWORD`. `DB_SSL` controls TLS and enables it automatically for `*.rds.amazonaws.com` hosts. The browser uploads to the private media bucket with a presigned PUT URL generated by `public_lambda`. `public_lambda` is the only function that interacts with S3 and Rekognition, invokes the backend for authentication, authorization, and database work, and handles S3 `ObjectCreated` events under `listings/`.
+The database pool uses its configured `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, and `DB_PASSWORD`. `DB_SSL` controls TLS and enables it automatically for `*.rds.amazonaws.com` hosts. The browser uploads to the private media bucket with a presigned PUT URL generated by `public_lambda`. `public_lambda` is the only function that interacts with S3 and Rekognition, invokes the backend for authentication, authorization, and database work, sends email jobs through Gmail SMTP, and handles S3 `ObjectCreated` events under `listings/`.
 
 ### Database migrations
 
