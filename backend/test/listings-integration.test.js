@@ -173,9 +173,10 @@ describe('listing APIs with PostgreSQL/PostGIS', { skip: process.env.RUN_LISTING
     assert.equal((await request('GET', `/listings/${id}`)).status, 404);
   });
 
-  test('registration requires email verification before login and protected access', async () => {
+  test('registration stays pending until email verification, then creates the verified account', async () => {
     const email = 'new-user@example.test';
     const password = 'correct horse battery staple';
+    const { sha256Hex } = require('../src/lib/tokens');
     const registered = await request('POST', '/auth/register', {
       email, password, displayName: 'New User',
     }, false);
@@ -183,27 +184,58 @@ describe('listing APIs with PostgreSQL/PostGIS', { skip: process.env.RUN_LISTING
     assert.equal(typeof registered.body.message, 'string');
     assert.equal(Object.hasOwn(registered.body, 'accessToken'), false);
 
-    const { rows } = await db.query(
-      'SELECT id, role, token_version, email_verified_at FROM users WHERE lower(email)=$1',
-      [email],
-    );
-    const user = rows[0];
-    assert.equal(user.email_verified_at, null);
+    assert.equal((await db.query('SELECT id FROM users WHERE lower(email)=$1', [email])).rows.length, 0);
+    const pending = (await db.query(
+      'SELECT id, token_hash FROM pending_registrations WHERE email=$1', [email],
+    )).rows[0];
+    assert.ok(pending.token_hash);
+    const job = (await db.query(
+      'SELECT user_id, pending_registration_id FROM email_jobs WHERE recipient_email=$1', [email],
+    )).rows[0];
+    assert.equal(job.user_id, null);
+    assert.equal(job.pending_registration_id, pending.id);
 
+    const loginBefore = await request('POST', '/auth/login', { email, password }, false);
+    assert.equal(loginBefore.status, 401);
+    assert.equal(loginBefore.body.error.code, 'INVALID_CREDENTIALS');
+
+    await db.query('UPDATE pending_registrations SET token_hash=$2 WHERE id=$1', [
+      pending.id, sha256Hex('verify-token'),
+    ]);
+    const verified = await request('POST', '/auth/verify-email', { token: 'verify-token' }, false);
+    assert.equal(verified.status, 204);
+    assert.equal((await db.query('SELECT id FROM pending_registrations WHERE id=$1', [pending.id])).rows.length, 0);
+    const created = (await db.query(
+      'SELECT id, email_verified_at FROM users WHERE lower(email)=$1', [email],
+    )).rows[0];
+    assert.ok(created.email_verified_at);
+    const linked = (await db.query(
+      'SELECT user_id, pending_registration_id FROM email_jobs WHERE recipient_email=$1', [email],
+    )).rows[0];
+    assert.equal(linked.user_id, created.id);
+    assert.equal(linked.pending_registration_id, null);
+
+    const login = await request('POST', '/auth/login', { email, password }, false);
+    assert.equal(login.status, 200);
+    assert.ok(login.body.accessToken);
+    assert.equal((await request('POST', '/auth/verify-email', { token: 'verify-token' }, false)).status, 204);
+
+    const { hashPassword } = require('../src/lib/password');
+    const unverified = (await db.query(
+      `INSERT INTO users (id,email,password_hash,display_name) VALUES ($1,$2,$3,'Legacy')
+       RETURNING *`,
+      [randomUUID(), 'legacy@example.test', await hashPassword(password)],
+    )).rows[0];
     const previousToken = token;
-    token = await require('../src/lib/jwt').signAccessToken(user, randomUUID());
+    token = await require('../src/lib/jwt').signAccessToken(unverified, randomUUID());
     const me = await request('GET', '/me');
     assert.equal(me.status, 403);
     assert.equal(me.body.error.code, 'EMAIL_NOT_VERIFIED');
     token = previousToken;
-
-    const blockedLogin = await request('POST', '/auth/login', { email, password }, false);
+    const blockedLogin = await request('POST', '/auth/login', {
+      email: 'legacy@example.test', password,
+    }, false);
     assert.equal(blockedLogin.status, 403);
     assert.equal(blockedLogin.body.error.code, 'EMAIL_NOT_VERIFIED');
-
-    await db.query('UPDATE users SET email_verified_at = now() WHERE id=$1', [user.id]);
-    const login = await request('POST', '/auth/login', { email, password }, false);
-    assert.equal(login.status, 200);
-    assert.ok(login.body.accessToken);
   });
 });

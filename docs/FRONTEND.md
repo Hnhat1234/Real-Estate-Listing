@@ -82,7 +82,7 @@ frontend/
 
 - `AuthProvider` exposes `{ user, role, accessToken, login, register, logout }`.
 - `POST /auth/login` returns the user plus tokens only after email verification; `403 EMAIL_NOT_VERIFIED` shows a verification message and resend action on the login page. The access token lives **in memory**; the refresh token is mirrored to `sessionStorage` so a reload keeps the session.
-- `POST /auth/register` creates the account and queues a verification email, returns `202` without tokens, and the register page shows a "check your email" notice linking to `/login`.
+- `POST /auth/register` creates a pending registration and queues a verification email, returns `202` without tokens, and the register page shows a "check your email" notice linking to `/login`.
 - On app start, if a refresh token exists, the provider calls `POST /auth/refresh` once (single-flight) to obtain an access token before rendering guarded pages.
 - Access tokens are refreshed 60 s before `exp`. All 401 responses with `TOKEN_EXPIRED` trigger one refresh and a retry of the original request.
 - `TOKEN_REVOKED`, `TOKEN_INVALID`, `EMAIL_NOT_VERIFIED`, or a failed refresh clears tokens and redirects to `/login?returnTo=…`.

@@ -66,12 +66,15 @@ function buildPasswordResetEmail({ displayName, token }) {
   return { subject, text, html };
 }
 
-async function createEmailJob(db, { userId, recipient, purpose }) {
+async function createEmailJob(db, { userId = null, pendingRegistrationId = null, recipient, purpose }) {
+  if (!userId && !pendingRegistrationId) {
+    throw new Error('Email job requires a user or pending registration.');
+  }
   const id = uuidv7();
   await db.query(
-    `INSERT INTO email_jobs (id, user_id, purpose, recipient_email)
-     VALUES ($1, $2, $3, $4)`,
-    [id, userId, purpose, recipient],
+    `INSERT INTO email_jobs (id, user_id, pending_registration_id, purpose, recipient_email)
+     VALUES ($1, $2, $3, $4, $5)`,
+    [id, userId, pendingRegistrationId, purpose, recipient],
   );
   return id;
 }

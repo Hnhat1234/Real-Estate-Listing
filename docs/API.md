@@ -63,7 +63,7 @@ All other routes use the private backend Lambda inside the VPC. The public image
 | Method | Path | Auth | Purpose |
 | --- | --- | --- | --- |
 | `GET` | `/health` | none | Liveness probe |
-| `POST` | `/auth/register` | none | Create an account and send a verification email |
+| `POST` | `/auth/register` | none | Create a pending registration and send a verification email |
 | `POST` | `/auth/login` | none | Exchange email + password for tokens |
 | `POST` | `/auth/refresh` | none | Rotate a refresh token and issue a new access token |
 | `POST` | `/auth/logout` | bearer | Revoke the current refresh token |
@@ -210,11 +210,11 @@ All auth endpoints return the standard error envelope on failure. Auth responses
 }
 ```
 
-- Email is normalized to lowercase and must be unique (`409 EMAIL_ALREADY_REGISTERED`).
+- Email is normalized to lowercase and must be unique among verified accounts (`409 EMAIL_ALREADY_REGISTERED`).
 - Password: 12–128 characters; rejected if it equals the email or display name.
-- Creates a `user` with `role: "user"`. Promote to `agent` via the admin API or a seed script.
-- Creates an `email_jobs` row and queues a verification email (24-hour token) for the public Lambda, which sends it through Gmail SMTP. When `EMAIL_SENDER_FUNCTION_NAME` is not configured, non-production environments log the token instead.
-- Does not create a session. The account cannot log in or call protected routes until `POST /auth/verify-email` succeeds.
+- Creates or replaces a `pending_registrations` row (email, password hash, display name, token hash, 24-hour expiry) and an `email_jobs` row; no `users` row is created yet. Retrying registration for an email that is still pending replaces the pending credentials and token instead of returning `409`.
+- Queues a verification email (24-hour token) for the public Lambda, which sends it through Gmail SMTP. When `EMAIL_SENDER_FUNCTION_NAME` is not configured, non-production environments log the token instead.
+- Does not create a session or account. The account exists only after `POST /auth/verify-email` succeeds.
 - Returns `202` with `{ "message": "Check your email to verify your account." }`.
 
 ### `POST /auth/login`
@@ -227,7 +227,7 @@ All auth endpoints return the standard error envelope on failure. Auth responses
 - Unknown email and wrong password both return `401 INVALID_CREDENTIALS` after the same scrypt work.
 - A new refresh-token family (`sid`) is created per login.
 - `403 ACCOUNT_DISABLED` when `users.status = 'disabled'`.
-- `403 EMAIL_NOT_VERIFIED` when `email_verified_at` is null; the password is still verified first.
+- `403 EMAIL_NOT_VERIFIED` for an existing unverified account (for example after an email change); pending registrations have no `users` row and return `401 INVALID_CREDENTIALS`.
 - `429 ACCOUNT_LOCKED` while `locked_until` is in the future.
 
 ### `POST /auth/refresh`
@@ -280,7 +280,7 @@ Generates a single-use token (1-hour expiry, SHA-256 hashed at rest), stores an 
 { "token": "v3rify..." }
 ```
 
-Sets `email_verified_at`, consumes the token, returns `204`. Re-verifying an already-used token returns `204` (idempotent). The verification email links to `{SITE_URL}/verify-email?token=...`.
+Creates the `users` row with `email_verified_at = now()` from the matching `pending_registrations` row, deletes the pending row, copies the consumed token into `one_time_tokens` for idempotent re-verification, and links the pending email jobs to the new user. Returns `204`. Existing unverified accounts (such as after an email change) verify against a `one_time_tokens` row instead. Re-verifying an already-used token returns `204` (idempotent). The verification email links to `{SITE_URL}/verify-email?token=...`.
 
 ### `POST /auth/resend-verification`
 
@@ -294,7 +294,7 @@ Always returns `202` with a generic message, whether or not the email exists, to
 { "message": "If the account exists, a verification email has been sent." }
 ```
 
-If the account exists, is active, and is not yet verified, creates a 24-hour `email_verification` token and an `email_jobs` row and sends `{SITE_URL}/verify-email?token=...`. Rate limit: 3 `email_verification` tokens per user per hour; exceeding it returns the same `202` without creating a token.
+If the account exists and is unverified, or a pending registration exists for the email, creates a fresh verification token and an `email_jobs` row and sends `{SITE_URL}/verify-email?token=...`. Pending registrations replace their previous token; rate limit is 3 verification emails per pending registration or existing unverified account per hour, and exceeding it returns the same `202` without creating a token.
 
 ## `GET /listings`
 
