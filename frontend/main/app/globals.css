@@ -3,43 +3,47 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 :root {
-  --canvas: #ffffff;
+  --canvas: #f3f5f7;
   --surface: #ffffff;
-  --wash: #f1f4f2;
-  --ink: #12201b;
-  --ink-soft: #4f6259;
-  --line: #d8e1dc;
-  --line-strong: #aebdb5;
-  --accent: #17614f;
-  --accent-hover: #0f4c3d;
+  --wash: #e7e9ed;
+  --ink: #24233b;
+  --ink-soft: #646477;
+  --line: #d9dce4;
+  --line-strong: #c7c8d4;
+  --accent: #5b49d8;
+  --accent-hover: #4433b6;
   --accent-contrast: #ffffff;
-  --accent-soft: #e5f1ec;
-  --accent-soft-ink: #124a3c;
+  --accent-soft: #efedf9;
+  --accent-soft-ink: #4433b6;
+  --lilac: #efedf9;
+  --lilac-strong: #dcd7f3;
   --danger: #b3261e;
   --danger-soft: #fbeceb;
   --warn: #8a5a00;
   --warn-soft: #fbf1dc;
-  --focus: #17614f;
+  --focus: #5b49d8;
 }
 
 .dark {
-  --canvas: #0d1512;
-  --surface: #111b17;
-  --wash: #17231e;
-  --ink: #e6eee9;
-  --ink-soft: #a4b3ab;
-  --line: #23332c;
-  --line-strong: #3a4f45;
-  --accent: #86d3bb;
-  --accent-hover: #a8e3d0;
-  --accent-contrast: #08201a;
-  --accent-soft: #163b30;
-  --accent-soft-ink: #b9ecd9;
+  --canvas: #12111c;
+  --surface: #191826;
+  --wash: #222032;
+  --ink: #eceaf6;
+  --ink-soft: #a6a3bd;
+  --line: #2e2c42;
+  --line-strong: #443f63;
+  --accent: #a99cff;
+  --accent-hover: #c0b6ff;
+  --accent-contrast: #1a1440;
+  --accent-soft: #2a2447;
+  --accent-soft-ink: #cdc4ff;
+  --lilac: #201c39;
+  --lilac-strong: #2b2549;
   --danger: #f0a39c;
   --danger-soft: #3a1e1b;
   --warn: #e3b569;
   --warn-soft: #362b15;
-  --focus: #86d3bb;
+  --focus: #a99cff;
 }
 
 @theme inline {
@@ -55,17 +59,21 @@
   --color-accent-contrast: var(--accent-contrast);
   --color-accent-soft: var(--accent-soft);
   --color-accent-soft-ink: var(--accent-soft-ink);
+  --color-lilac: var(--lilac);
+  --color-lilac-strong: var(--lilac-strong);
   --color-danger: var(--danger);
   --color-danger-soft: var(--danger-soft);
   --color-warn: var(--warn);
   --color-warn-soft: var(--warn-soft);
-  --font-sans: var(--font-instrument-sans), ui-sans-serif, system-ui, sans-serif;
-  --font-display: var(--font-instrument-serif), ui-serif, Georgia, serif;
+  --font-sans: var(--font-outfit), ui-sans-serif, system-ui, sans-serif;
+  --font-display: var(--font-outfit), ui-sans-serif, system-ui, sans-serif;
 }
 
 @layer base {
   html {
     color-scheme: light;
+    scroll-behavior: smooth;
+    scroll-padding-top: 6rem;
   }
 
   html.dark {
@@ -85,5 +93,11 @@
   :focus-visible {
     outline: 2px solid var(--focus);
     outline-offset: 2px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
   }
 }

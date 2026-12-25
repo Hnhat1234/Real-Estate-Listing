@@ -2,7 +2,7 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 import { ListingLabels } from "@/components/ListingLabels";
 import { ListingStatusBadge } from "@/components/ListingStatusBadge";
-import { formatAddress, formatListingType, formatPrice } from "@/lib/format";
+import { formatAddress, formatDistance, formatListingType, formatPrice } from "@/lib/format";
 import type { ListingSummary } from "@/lib/types";
 
 interface ListingCardProps {
@@ -45,7 +45,15 @@ export function ListingCard({ listing, actions }: ListingCardProps) {
             <h2 className="font-display text-xl leading-snug text-ink underline-offset-4 group-hover:underline">
               {listing.title}
             </h2>
-            <p className="text-sm text-ink-soft">{formatAddress(listing.address)}</p>
+            <p className="text-sm text-ink-soft">
+              {formatAddress(listing.address)}
+              {listing.distanceMeters != null && (
+                <span className="text-accent">
+                  {" "}
+                  · {formatDistance(listing.distanceMeters)} away
+                </span>
+              )}
+            </p>
           </div>
           <ListingLabels labels={listing.labels} />
           <p className="mt-auto font-display text-xl leading-none text-ink">
