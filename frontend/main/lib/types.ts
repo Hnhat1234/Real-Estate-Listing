@@ -52,6 +52,7 @@ export interface ListingSummary {
   coverImageUrl: string | null;
   labels: LabelGroups;
   publishedAt: string | null;
+  distanceMeters?: number;
 }
 
 export interface ListingImage {

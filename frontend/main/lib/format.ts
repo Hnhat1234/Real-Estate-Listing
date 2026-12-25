@@ -15,6 +15,11 @@ export function formatPrice(amount: number, currency: string): string {
   return `${amount.toLocaleString("en-US")} ${currency}`;
 }
 
+export function formatDistance(meters: number): string {
+  if (meters < 1000) return `${Math.round(meters)} m`;
+  return `${(meters / 1000).toFixed(1)} km`;
+}
+
 export const LISTING_TYPE_OPTIONS = [
   { value: "for_rent", label: "For Rent" },
   { value: "for_sale", label: "For Sale" },
