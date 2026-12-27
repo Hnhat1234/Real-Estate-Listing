@@ -146,13 +146,13 @@ variable "RDS_backup_retention_period" {
 variable "S3_website_bucket_name" {
   description = "S3 website bucket"
   type        = string
-  default     = "real-estate-listing"
+  default     = "real-estate-listing-065158220553"
 }
 
 variable "S3_image_bucket_name" {
   description = "S3 media/image bucket"
   type        = string
-  default     = "real-estate-listing-image"
+  default     = "real-estate-listing-image-065158220553"
 }
 
 # CloudFront

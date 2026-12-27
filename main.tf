@@ -493,9 +493,10 @@ data "aws_iam_policy_document" "lambda_assume_role" {
   }
 }
 
-# Private API backend: logs + X-Ray only. It reaches RDS over the VPC with
-# credentials from the environment and defers S3/Rekognition work to the public
-# worker, so it needs no S3, Rekognition, or Lambda invoke permissions.
+# Private API backend: logs, X-Ray, and VPC ENI management. It reaches RDS over
+# the VPC with credentials from the environment and defers S3/Rekognition work
+# to the public worker, so it needs no S3, Rekognition, or Lambda invoke
+# permissions.
 resource "aws_iam_role" "backend" {
   name               = "${var.VPC_name}-backend-lambda"
   assume_role_policy = data.aws_iam_policy_document.lambda_assume_role.json
@@ -515,6 +516,18 @@ data "aws_iam_policy_document" "backend" {
   statement {
     sid       = "XRayTracing"
     actions   = ["xray:PutTraceSegments", "xray:PutTelemetryRecords"]
+    resources = ["*"]
+  }
+
+  statement {
+    sid = "VpcNetworkInterfaces"
+    actions = [
+      "ec2:CreateNetworkInterface",
+      "ec2:DescribeNetworkInterfaces",
+      "ec2:DeleteNetworkInterface",
+      "ec2:AssignPrivateIpAddresses",
+      "ec2:UnassignPrivateIpAddresses",
+    ]
     resources = ["*"]
   }
 }
@@ -585,7 +598,8 @@ resource "aws_iam_role_policy" "public_worker" {
   policy = data.aws_iam_policy_document.public_worker.json
 }
 
-# Database migration Lambda: logs + X-Ray only (RDS access is network/credentials).
+# Database migration Lambda: logs, X-Ray, and VPC ENI management (RDS access is
+# network/credentials).
 resource "aws_iam_role" "migrate" {
   name               = "${var.VPC_name}-migrate-lambda"
   assume_role_policy = data.aws_iam_policy_document.lambda_assume_role.json
@@ -605,6 +619,18 @@ data "aws_iam_policy_document" "migrate" {
   statement {
     sid       = "XRayTracing"
     actions   = ["xray:PutTraceSegments", "xray:PutTelemetryRecords"]
+    resources = ["*"]
+  }
+
+  statement {
+    sid = "VpcNetworkInterfaces"
+    actions = [
+      "ec2:CreateNetworkInterface",
+      "ec2:DescribeNetworkInterfaces",
+      "ec2:DeleteNetworkInterface",
+      "ec2:AssignPrivateIpAddresses",
+      "ec2:UnassignPrivateIpAddresses",
+    ]
     resources = ["*"]
   }
 }
