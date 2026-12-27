@@ -16,12 +16,12 @@ concurrency:
   group: deploy-site
   cancel-in-progress: false
 
-env:
-  AWS_REGION: ${{ vars.AWS_REGION || 'us-east-1' }}
-
 jobs:
   build-and-test:
     runs-on: ubuntu-latest
+    environment: dev
+    env:
+      AWS_REGION: ${{ vars.AWS_REGION || 'us-east-1' }}
     defaults:
       run:
         working-directory: frontend/main
@@ -65,6 +65,9 @@ jobs:
     if: ${{ github.ref == 'refs/heads/dev' }}
     runs-on: ubuntu-latest
     environment: dev
+    env:
+      AWS_REGION: ${{ vars.AWS_REGION || 'us-east-1' }}
+      WEB_BUCKET: ${{ vars.WEB_BUCKET }}
     steps:
       - uses: actions/download-artifact@v4
         with:
@@ -79,12 +82,12 @@ jobs:
 
       - name: Upload hashed assets
         run: |
-          aws s3 sync out/ "s3://${{ vars.WEB_BUCKET }}" --delete \
+          aws s3 sync out/ "s3://${WEB_BUCKET}" --delete \
             --cache-control "public,max-age=31536000,immutable" \
             --exclude "*.html" --exclude "*.txt" --exclude "*.json" --exclude "*.xml"
 
       - name: Upload documents
         run: |
-          aws s3 sync out/ "s3://${{ vars.WEB_BUCKET }}" --delete \
+          aws s3 sync out/ "s3://${WEB_BUCKET}" --delete \
             --cache-control "public,max-age=0,must-revalidate" \
             --exclude "*" --include "*.html" --include "*.txt" --include "*.json" --include "*.xml"

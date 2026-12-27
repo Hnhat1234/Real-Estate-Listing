@@ -25,17 +25,6 @@ concurrency:
   group: deploy-backend
   cancel-in-progress: false
 
-env:
-  AWS_REGION: ${{ vars.AWS_REGION || 'us-east-1' }}
-  API_NAME: ${{ vars.API_NAME || 'real-easte-listing-dev' }}
-  API_STAGE: ${{ vars.API_STAGE || 'v1' }}
-  LAMBDA_FUNCTION_NAME: ${{ vars.LAMBDA_FUNCTION_NAME || 'real-estate-listing-dev-database' }}
-  IMAGE_LAMBDA_FUNCTION_NAME: ${{ vars.IMAGE_LAMBDA_FUNCTION_NAME }}
-  LAMBDA_ALIAS: ${{ vars.LAMBDA_ALIAS }}
-  MIGRATE_LAMBDA_FUNCTION_NAME: ${{ vars.MIGRATE_LAMBDA_FUNCTION_NAME || 'real-estate-listing-dev-migrate' }}
-  CORS_ALLOW_ORIGIN: ${{ vars.CORS_ALLOW_ORIGIN }}
-  ADMIN_PASSWORD: ${{ secrets.ADMIN_PASSWORD }}
-
 jobs:
   build-and-test:
     if: ${{ github.event_name != 'workflow_dispatch' || github.event.inputs.action != 'delete' }}
@@ -93,6 +82,16 @@ jobs:
     if: ${{ github.ref == 'refs/heads/dev' && (github.event_name != 'workflow_dispatch' || github.event.inputs.action != 'delete') }}
     runs-on: ubuntu-latest
     environment: dev
+    env:
+      AWS_REGION: ${{ vars.AWS_REGION || 'us-east-1' }}
+      API_NAME: ${{ vars.API_NAME || 'real-easte-listing-dev' }}
+      API_STAGE: ${{ vars.API_STAGE || 'v1' }}
+      LAMBDA_FUNCTION_NAME: ${{ vars.LAMBDA_FUNCTION_NAME || 'real-estate-listing-dev-database' }}
+      IMAGE_LAMBDA_FUNCTION_NAME: ${{ vars.IMAGE_LAMBDA_FUNCTION_NAME }}
+      LAMBDA_ALIAS: ${{ vars.LAMBDA_ALIAS }}
+      MIGRATE_LAMBDA_FUNCTION_NAME: ${{ vars.MIGRATE_LAMBDA_FUNCTION_NAME || 'real-estate-listing-dev-migrate' }}
+      CORS_ALLOW_ORIGIN: ${{ vars.CORS_ALLOW_ORIGIN }}
+      ADMIN_PASSWORD: ${{ secrets.ADMIN_PASSWORD }}
     steps:
       - uses: actions/checkout@v4
 
@@ -154,6 +153,12 @@ jobs:
     if: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.action == 'delete' }}
     runs-on: ubuntu-latest
     environment: dev
+    env:
+      AWS_REGION: ${{ vars.AWS_REGION || 'us-east-1' }}
+      API_NAME: ${{ vars.API_NAME || 'real-easte-listing-dev' }}
+      API_STAGE: ${{ vars.API_STAGE || 'v1' }}
+      LAMBDA_FUNCTION_NAME: ${{ vars.LAMBDA_FUNCTION_NAME || 'real-estate-listing-dev-database' }}
+      IMAGE_LAMBDA_FUNCTION_NAME: ${{ vars.IMAGE_LAMBDA_FUNCTION_NAME }}
     steps:
       - uses: actions/checkout@v4
 
