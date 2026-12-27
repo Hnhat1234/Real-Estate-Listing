@@ -2,6 +2,7 @@
 
 import { useEffect, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
+import { LoadingStatus } from "@/components/LoadingStatus";
 import { useAuth } from "@/lib/auth-context";
 import type { UserRole } from "@/lib/types";
 
@@ -21,9 +22,10 @@ export function RequireAuth({ children }: { children: ReactNode }) {
 
   if (status === "loading") {
     return (
-      <p className="p-8 text-sm text-ink-soft" role="status">
-        Checking session...
-      </p>
+      <LoadingStatus
+        message="Checking session..."
+        className="mx-auto my-10 w-[calc(100%-2.5rem)] max-w-4xl"
+      />
     );
   }
   if (!user) return null;
@@ -44,9 +46,10 @@ export function RequireRole({ roles, children }: { roles: UserRole[]; children: 
 
   if (status === "loading") {
     return (
-      <p className="p-8 text-sm text-ink-soft" role="status">
-        Checking session...
-      </p>
+      <LoadingStatus
+        message="Checking session..."
+        className="mx-auto my-10 w-[calc(100%-2.5rem)] max-w-4xl"
+      />
     );
   }
   if (!user) return null;

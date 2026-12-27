@@ -18,9 +18,9 @@ export function ListingCard({ listing, actions }: ListingCardProps) {
   ];
 
   return (
-    <article className="group flex flex-col overflow-hidden rounded-lg border border-line bg-surface transition-colors hover:border-line-strong">
+    <article className="listing-card glass-panel group flex min-w-0 flex-col overflow-hidden rounded-[22px]">
       <Link href={`/listings/view?id=${listing.id}`} className="flex flex-1 flex-col">
-        <div className="relative aspect-[4/3] overflow-hidden border-b border-line bg-wash">
+        <div className="relative m-1.5 mb-0 aspect-[4/3] overflow-hidden rounded-[17px] bg-wash">
           {listing.coverImageUrl ? (
             <img
               src={listing.coverImageUrl}
@@ -30,17 +30,17 @@ export function ListingCard({ listing, actions }: ListingCardProps) {
             />
           ) : (
             <div className="flex h-full w-full items-center justify-center text-sm text-ink-soft">
-              No image
+              No photo available
             </div>
           )}
           <span className="absolute left-3 top-3">
             <ListingStatusBadge status={listing.status} />
           </span>
-          <span className="absolute right-3 top-3 rounded-xs bg-surface/90 px-2 py-0.5 text-[11px] font-medium text-ink">
+          <span className="glass-chip absolute right-3 top-3 rounded-full px-3 py-1 text-xs font-medium text-ink">
             {formatListingType(listing.listingType)}
           </span>
         </div>
-        <div className="flex flex-1 flex-col gap-3 p-4">
+        <div className="flex flex-1 flex-col gap-3 p-5">
           <div className="flex flex-col gap-1">
             <h2 className="font-display text-xl leading-snug text-ink underline-offset-4 group-hover:underline">
               {listing.title}

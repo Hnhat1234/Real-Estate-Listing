@@ -37,7 +37,7 @@ export default function ForgotPasswordPage() {
       if (err instanceof ApiError) {
         setFormError(err.message);
       } else {
-        setFormError("Something went wrong. Please try again.");
+        setFormError("We couldn’t send the reset link. Try again later.");
       }
     } finally {
       setSubmitting(false);
@@ -45,9 +45,9 @@ export default function ForgotPasswordPage() {
   }
 
   return (
-    <div className="mx-auto flex w-full max-w-md flex-col gap-7 px-5 py-12 sm:py-16">
+    <div className="glass-auth glass-panel flex flex-col gap-7">
       <h1 className="font-display text-3xl leading-tight text-ink sm:text-4xl">
-        Forgot password
+        Forgot your password?
       </h1>
 
       <form onSubmit={handleSubmit} noValidate className="flex flex-col gap-5">
@@ -80,7 +80,7 @@ export default function ForgotPasswordPage() {
 
         {sent && (
           <p role="status" className={alertSuccessClass}>
-            If the account exists, a reset link has been sent.
+            If this email is registered, check your inbox for a password reset link.
           </p>
         )}
 
@@ -90,7 +90,7 @@ export default function ForgotPasswordPage() {
       </form>
 
       <Link href="/login" className="text-sm text-accent underline-offset-4 hover:underline">
-        Back to login
+        Return to the sign-in page
       </Link>
     </div>
   );

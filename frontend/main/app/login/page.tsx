@@ -61,19 +61,19 @@ export default function LoginPage() {
     } catch (err) {
       if (err instanceof ApiError) {
         if (err.code === "ACCOUNT_LOCKED") {
-          setFormError("Too many failed logins. Please try again later.");
+          setFormError("Too many sign-in attempts. Try again later.");
         } else if (err.code === "ACCOUNT_DISABLED") {
           setFormError("This account has been disabled.");
         } else if (err.code === "INVALID_CREDENTIALS") {
           setFormError("Invalid email or password.");
         } else if (err.code === "EMAIL_NOT_VERIFIED") {
-          setFormError("Verify your email address before logging in.");
+          setFormError("Check your inbox and verify your email before signing in.");
           setUnverifiedEmail(normalizedEmail);
         } else {
           setFormError(err.message);
         }
       } else {
-        setFormError("Something went wrong. Please try again.");
+        setFormError("We couldn’t sign you in. Please try again.");
       }
     } finally {
       setSubmitting(false);
@@ -87,22 +87,22 @@ export default function LoginPage() {
     setResending(true);
     try {
       await sendEmail(unverifiedEmail, "email_verification");
-      setResendMessage("If the account exists, a verification email has been sent.");
+      setResendMessage("If this email is registered, check your inbox for a verification link.");
     } catch (err) {
-      setResendError(err instanceof ApiError ? err.message : "Something went wrong. Please try again.");
+      setResendError(err instanceof ApiError ? err.message : "We couldn’t resend the verification email. Try again later.");
     } finally {
       setResending(false);
     }
   }
 
   return (
-    <div className="mx-auto flex w-full max-w-md flex-col gap-7 px-5 py-12 sm:py-16">
-      <h1 className="font-display text-3xl leading-tight text-ink sm:text-4xl">Login</h1>
+    <div className="glass-auth glass-panel flex flex-col gap-7">
+      <h1 className="font-display text-3xl leading-tight text-ink sm:text-4xl">Sign in</h1>
 
       <form onSubmit={handleSubmit} noValidate className="flex flex-col gap-5">
         <div className="flex flex-col gap-1.5">
           <label htmlFor="email" className={labelClass}>
-            Email or name
+            Email address
           </label>
           <input
             id="email"
@@ -172,7 +172,7 @@ export default function LoginPage() {
         )}
 
         <button type="submit" disabled={submitting} className={`${buttonPrimary} w-full`}>
-          {submitting ? "Logging in..." : "Login"}
+          {submitting ? "Signing in..." : "Sign in"}
         </button>
       </form>
 
@@ -181,7 +181,7 @@ export default function LoginPage() {
           Forgot password?
         </Link>
         <Link href="/register" className="text-accent underline-offset-4 hover:underline">
-          Create an account
+          Sign up
         </Link>
       </div>
     </div>

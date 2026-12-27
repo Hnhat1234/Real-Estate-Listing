@@ -17,9 +17,9 @@ function ProfileContent() {
   return (
     <div className="mx-auto flex w-full max-w-2xl flex-col gap-8 px-5 py-10 sm:px-8 sm:py-14">
       <h1 className="font-display text-3xl leading-tight text-ink sm:text-4xl">Profile</h1>
-      <dl className="grid grid-cols-1 gap-px overflow-hidden rounded-lg border border-line bg-line sm:grid-cols-2">
+      <dl className="glass-panel grid grid-cols-1 overflow-hidden rounded-[22px] p-2 sm:grid-cols-2">
         {fields.map((field) => (
-          <div key={field.label} className="bg-surface p-4">
+          <div key={field.label} className="wrap-anywhere p-4">
             <dt className="text-xs text-ink-soft">{field.label}</dt>
             <dd className={`mt-1 text-sm font-medium text-ink ${field.capitalize ? "capitalize" : ""}`}>
               {field.value}

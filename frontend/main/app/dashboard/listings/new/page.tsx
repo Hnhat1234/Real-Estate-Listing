@@ -23,8 +23,8 @@ function NewListingContent() {
         </Link>
       </div>
       <ListingForm
-        submitLabel="Create listing"
-        pendingLabel="Creating..."
+        submitLabel="Save draft"
+        pendingLabel="Saving draft..."
         onSubmit={async (data) => {
           const created = await apiRequest<ListingDetail>("/listings", {
             method: "POST",

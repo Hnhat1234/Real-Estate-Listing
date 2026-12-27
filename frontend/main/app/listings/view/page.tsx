@@ -5,12 +5,30 @@ import { useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useState } from "react";
 import { ListingLabels } from "@/components/ListingLabels";
 import { ListingStatusBadge } from "@/components/ListingStatusBadge";
+import { LoadingStatus } from "@/components/LoadingStatus";
 import { ApiError, apiRequest } from "@/lib/api";
 import { formatAddress, formatListingType, formatPrice } from "@/lib/format";
 import { alertErrorClass } from "@/lib/ui";
 import type { ListingDetail } from "@/lib/types";
 
 const GOOGLE_MAPS_API_KEY = process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY ?? "";
+
+function ListingDetailLoading() {
+  return (
+    <div className="mx-auto flex w-full max-w-6xl flex-col gap-6 px-5 py-10 sm:px-8 sm:py-14">
+      <LoadingStatus message="Loading listing..." className="self-start" />
+      <div aria-hidden="true" className="flex flex-col gap-6">
+        <div className="flex flex-col gap-3">
+          <div className="h-10 w-2/3 animate-pulse rounded-lg bg-wash motion-reduce:animate-none" />
+          <div className="h-8 w-40 animate-pulse rounded-lg bg-wash motion-reduce:animate-none" />
+        </div>
+        <div className="glass-panel aspect-[16/9] rounded-[24px] p-1.5">
+          <div className="h-full animate-pulse rounded-[19px] bg-wash motion-reduce:animate-none" />
+        </div>
+      </div>
+    </div>
+  );
+}
 
 function ListingDetailContent() {
   const searchParams = useSearchParams();
@@ -45,7 +63,7 @@ function ListingDetailContent() {
           Back to listings
         </Link>
         <p role="alert" className={alertErrorClass}>
-          Listing ID is missing.
+          Choose a property from the listings to see its details.
         </p>
       </div>
     );
@@ -68,22 +86,7 @@ function ListingDetailContent() {
   }
 
   if (!listing) {
-    return (
-      <div
-        aria-hidden="true"
-        className="mx-auto flex w-full max-w-6xl flex-col gap-6 px-5 py-10 sm:px-8 sm:py-14"
-      >
-        <p role="status" className="sr-only">
-          Loading listing...
-        </p>
-        <div className="h-5 w-28 animate-pulse rounded bg-wash motion-reduce:animate-none" />
-        <div className="flex flex-col gap-3">
-          <div className="h-10 w-2/3 animate-pulse rounded bg-wash motion-reduce:animate-none" />
-          <div className="h-8 w-40 animate-pulse rounded bg-wash motion-reduce:animate-none" />
-        </div>
-        <div className="aspect-[16/9] animate-pulse rounded-lg bg-wash motion-reduce:animate-none" />
-      </div>
-    );
+    return <ListingDetailLoading />;
   }
 
   const [coverImage, ...moreImages] = listing.images;
@@ -120,17 +123,17 @@ function ListingDetailContent() {
 
       <section aria-label="Photos" className="flex flex-col gap-2">
         {listing.images.length === 0 ? (
-          <div className="flex aspect-[16/9] items-center justify-center rounded-lg border border-dashed border-line-strong bg-wash text-sm text-ink-soft">
+          <div className="glass-panel flex aspect-[16/9] items-center justify-center rounded-[22px] p-5 text-sm text-ink-soft sm:p-8">
             No photos yet
           </div>
         ) : (
           <>
-            <figure className="aspect-[16/9] overflow-hidden rounded-lg border border-line bg-wash">
+            <figure className="glass-panel aspect-[16/9] overflow-hidden rounded-[24px] p-1.5">
               {coverImage.url ? (
                 <img
                   src={coverImage.url}
                   alt={`${listing.title} photo 1`}
-                  className="h-full w-full object-cover"
+                  className="h-full w-full rounded-[19px] object-cover"
                 />
               ) : (
                 <div className="flex h-full w-full items-center justify-center text-sm text-ink-soft">
@@ -143,14 +146,14 @@ function ListingDetailContent() {
                 {moreImages.map((image, index) => (
                   <figure
                     key={image.id}
-                    className="aspect-[4/3] overflow-hidden rounded-md border border-line bg-wash"
+                    className="glass-panel aspect-[4/3] overflow-hidden rounded-[22px] p-1.5"
                   >
                     {image.url ? (
                       <img
                         src={image.url}
                         alt={`${listing.title} photo ${index + 2}`}
                         loading="lazy"
-                        className="h-full w-full object-cover"
+                        className="h-full w-full rounded-[17px] object-cover"
                       />
                     ) : (
                       <div className="flex h-full w-full items-center justify-center text-xs text-ink-soft">
@@ -176,9 +179,9 @@ function ListingDetailContent() {
 
           <section className="flex flex-col gap-3">
             <h2 className="text-base font-semibold text-ink">Property details</h2>
-            <dl className="grid grid-cols-2 gap-px overflow-hidden rounded-lg border border-line bg-line sm:grid-cols-4">
+            <dl className="glass-panel grid grid-cols-2 overflow-hidden rounded-[22px] sm:grid-cols-4">
               {specs.map((spec) => (
-                <div key={spec.label} className="bg-surface p-4">
+                <div key={spec.label} className="p-4">
                   <dt className="text-xs text-ink-soft">{spec.label}</dt>
                   <dd className="mt-1 text-sm font-medium capitalize text-ink">
                     {spec.value}
@@ -205,14 +208,14 @@ function ListingDetailContent() {
           {GOOGLE_MAPS_API_KEY && (
             <section className="flex flex-col gap-3">
               <h2 className="text-base font-semibold text-ink">Map</h2>
-              <div className="aspect-[16/9] overflow-hidden rounded-lg border border-line bg-wash">
+              <div className="glass-panel aspect-[16/9] overflow-hidden rounded-[22px] p-1.5">
                 <iframe
                   title={`Map showing ${listing.title}`}
                   src={`https://www.google.com/maps/embed/v1/place?key=${GOOGLE_MAPS_API_KEY}&q=${listing.location.lat},${listing.location.lng}`}
                   loading="lazy"
                   referrerPolicy="no-referrer-when-downgrade"
                   allowFullScreen
-                  className="h-full w-full border-0"
+                  className="h-full w-full rounded-[17px] border-0 bg-wash"
                 />
               </div>
             </section>
@@ -220,8 +223,8 @@ function ListingDetailContent() {
         </article>
 
         {listing.agent && (
-          <aside className="h-fit lg:sticky lg:top-24">
-            <div className="flex flex-col gap-4 rounded-lg border border-line bg-surface p-5">
+          <aside className="h-fit lg:sticky lg:top-28">
+            <div className="glass-panel flex flex-col gap-4 rounded-[22px] p-5">
               <h2 className="text-base font-semibold text-ink">Contact</h2>
               <div className="flex flex-col gap-1">
                 {listing.agent.displayName && (
@@ -244,13 +247,7 @@ function ListingDetailContent() {
 
 export default function ListingDetailPage() {
   return (
-    <Suspense
-      fallback={
-        <p className="p-8 text-sm text-ink-soft" role="status">
-          Loading...
-        </p>
-      }
-    >
+    <Suspense fallback={<ListingDetailLoading />}>
       <ListingDetailContent />
     </Suspense>
   );

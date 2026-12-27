@@ -5,6 +5,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useState } from "react";
 import { ListingForm } from "@/components/ListingForm";
 import { ListingImageManager } from "@/components/ListingImageManager";
+import { LoadingStatus } from "@/components/LoadingStatus";
 import { RequireAuth, RequireRole } from "@/components/RequireAuth";
 import { ApiError, apiRequest } from "@/lib/api";
 import type { ListingDetail, UserRole } from "@/lib/types";
@@ -49,16 +50,14 @@ function EditListingContent() {
 
       {!id ? (
         <p role="alert" className={alertErrorClass}>
-          Listing ID is missing.
+          Open a listing from your dashboard to edit it.
         </p>
       ) : error ? (
         <p role="alert" className={alertErrorClass}>
           {error}
         </p>
       ) : !listing ? (
-        <p className="text-sm text-ink-soft" role="status">
-          Loading listing...
-        </p>
+        <LoadingStatus message="Loading listing..." />
       ) : (
         <>
           <ListingForm
@@ -83,9 +82,10 @@ export default function EditListingPage() {
       <RequireRole roles={LISTING_ROLES}>
         <Suspense
           fallback={
-            <p className="p-8 text-sm text-ink-soft" role="status">
-              Loading...
-            </p>
+            <LoadingStatus
+              message="Loading listing..."
+              className="mx-auto my-10 w-[calc(100%-2.5rem)] max-w-3xl"
+            />
           }
         >
           <EditListingContent />

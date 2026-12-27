@@ -11,8 +11,8 @@ export function validateEmail(value: string): string | null {
 
 export function validateLoginName(value: string): string | null {
   const trimmed = value.trim();
-  if (!trimmed) return "Email or name is required.";
-  if (trimmed.length > 254) return "Email or name is too long.";
+  if (!trimmed) return "Enter your email address.";
+  if (trimmed.length > 254) return "Enter an email address with no more than 254 characters.";
   return null;
 }
 

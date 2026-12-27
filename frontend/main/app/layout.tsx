@@ -23,19 +23,20 @@ const outfit = localFont({
 });
 
 const SITE_NAME = "Real Estate Portal";
-const SITE_DESCRIPTION = "Find and list properties with image labeling and location search.";
+const SITE_DESCRIPTION =
+  "Browse properties for sale or rent by location and price. Contact listing agents directly to arrange a viewing.";
 
 export const metadata: Metadata = {
   metadataBase: resolveSiteUrl(),
   title: {
-    default: "Real Estate Listing Portal",
+    default: "Real Estate Portal",
     template: `%s | ${SITE_NAME}`,
   },
   description: SITE_DESCRIPTION,
   openGraph: {
     type: "website",
     siteName: SITE_NAME,
-    title: "Real Estate Listing Portal",
+    title: "Real Estate Portal",
     description: SITE_DESCRIPTION,
   },
 };
@@ -47,7 +48,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       suppressHydrationWarning
       className={`${outfit.variable} h-full antialiased`}
     >
-      <body className="flex min-h-full flex-col bg-canvas font-sans text-ink">
+      <body className="flex min-h-full flex-col font-sans text-ink">
         <script
           dangerouslySetInnerHTML={{
             __html:

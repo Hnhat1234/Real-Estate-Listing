@@ -234,7 +234,7 @@ export function NearbyFilter({
     const trimmed = raw.trim();
     if (!trimmed) return;
     if (!GOOGLE_MAPS_API_KEY) {
-      setError("No matching places found. Try a city, state or country.");
+      setError("Address lookup is unavailable. Choose a suggested location or use your current location.");
       return;
     }
     setError(null);
@@ -304,7 +304,7 @@ export function NearbyFilter({
     >
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
         <span id="nearby-label" className={labelClass}>
-          Sort by distance
+          Search nearby
         </span>
         <button
           type="button"
@@ -328,7 +328,7 @@ export function NearbyFilter({
               listOpen && activeIndex >= 0 ? `nearby-option-${activeIndex}` : undefined
             }
             autoComplete="off"
-            placeholder="Or search a city, state or address"
+            placeholder="Enter a city, region or address"
             value={query}
             onChange={(event) => handleQueryChange(event.target.value)}
             onKeyDown={handleKeyDown}
@@ -343,7 +343,7 @@ export function NearbyFilter({
               id="nearby-suggestions"
               role="listbox"
               aria-label="Location suggestions"
-              className="absolute left-0 right-0 z-20 mt-1 max-h-64 overflow-y-auto rounded-md border border-line bg-surface py-1 shadow-lg"
+              className="glass-popup absolute inset-x-0 z-20 mt-1 max-h-64 overflow-y-auto rounded-[17px] p-1.5"
             >
               {suggestions.map((suggestion, index) => (
                 <li key={`${suggestion.city}-${suggestion.state}-${suggestion.country}-${suggestion.lat}-${suggestion.lng}`}>
@@ -357,7 +357,7 @@ export function NearbyFilter({
                       handleSelectSuggestion(suggestion);
                     }}
                     onMouseEnter={() => setActiveIndex(index)}
-                    className={`flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-ink transition-colors hover:bg-wash ${
+                    className={`flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-sm text-ink transition-colors hover:bg-wash ${
                       index === activeIndex ? "bg-wash" : ""
                     }`}
                   >
@@ -391,7 +391,7 @@ export function NearbyFilter({
               or press Enter.
             </>
           ) : (
-            "No matching places found. Try a city, state or country."
+            "No matches. Try a city or region, or use your current location."
           )}
         </p>
       )}
@@ -426,7 +426,7 @@ export function NearbyFilter({
                 onChange({ ...value, radiusKm: Number(event.target.value) })
               }
               aria-label="Search radius in kilometres"
-              className="rounded-md border border-line bg-surface px-2 py-1.5 text-sm text-ink focus:border-accent"
+              className="glass-field rounded-xl px-2 py-1.5 text-sm text-ink"
             >
               {RADIUS_OPTIONS.map((km) => (
                 <option key={km} value={km}>

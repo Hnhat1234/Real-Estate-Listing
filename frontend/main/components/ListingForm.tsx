@@ -75,14 +75,14 @@ export function ListingForm({ initial, submitLabel, pendingLabel, onSubmit }: Li
     try {
       await onSubmit(data);
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Something went wrong. Please try again.");
+      setError(err instanceof ApiError ? err.message : "We couldn’t save the listing. Please try again.");
     } finally {
       setSubmitting(false);
     }
   }
 
   return (
-    <form onSubmit={handleSubmit} className="flex flex-col gap-8">
+    <form onSubmit={handleSubmit} className="glass-panel flex flex-col gap-8 rounded-[22px] p-5 sm:p-7">
       <fieldset className="min-w-0 border-0 p-0">
         <legend className="mb-4 text-base font-semibold text-ink">Property details</legend>
         <div className="flex flex-col gap-4">
@@ -128,7 +128,7 @@ export function ListingForm({ initial, submitLabel, pendingLabel, onSubmit }: Li
               >
                 {PROPERTY_TYPES.map((type) => (
                   <option key={type} value={type}>
-                    {type}
+                    {type[0].toUpperCase() + type.slice(1)}
                   </option>
                 ))}
               </select>
@@ -288,7 +288,7 @@ export function ListingForm({ initial, submitLabel, pendingLabel, onSubmit }: Li
               </div>
               <div className="flex flex-col gap-1.5">
                 <label htmlFor="country" className={labelClass}>
-                  Country code
+                  Two-letter country code
                 </label>
                 <input
                   id="country"
