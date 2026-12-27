@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { Suspense, useState, type FormEvent } from "react";
+import { LoadingStatus } from "@/components/LoadingStatus";
 import { ApiError } from "@/lib/api";
 import { resetPassword } from "@/lib/auth";
 import { validateNewPassword } from "@/lib/validation";
@@ -36,7 +37,7 @@ function ResetPasswordForm() {
     setPasswordError(nextPasswordError);
     setConfirmError(nextConfirmError);
     if (!token) {
-      setFormError("Reset token is missing.");
+      setFormError("Open the full link in your password reset email.");
       return;
     }
     if (nextPasswordError || nextConfirmError) return;
@@ -48,12 +49,12 @@ function ResetPasswordForm() {
     } catch (err) {
       if (err instanceof ApiError) {
         if (err.code === "INVALID_RESET_TOKEN") {
-          setFormError("This reset link is invalid, used, or expired.");
+          setFormError("This link no longer works. Request a new password reset email.");
         } else {
           setFormError(err.message);
         }
       } else {
-        setFormError("Something went wrong. Please try again.");
+        setFormError("We couldn’t update your password. Please try again.");
       }
     } finally {
       setSubmitting(false);
@@ -61,25 +62,20 @@ function ResetPasswordForm() {
   }
 
   return (
-    <div className="mx-auto flex w-full max-w-md flex-col gap-7 px-5 py-12 sm:py-16">
+    <div className="glass-auth glass-panel flex flex-col gap-7">
       <h1 className="font-display text-3xl leading-tight text-ink sm:text-4xl">
         Reset password
       </h1>
 
       {done ? (
-        <div className="flex flex-col gap-4">
-          <p role="status" className={alertSuccessClass}>
-            Password updated. You can now log in with your new password.
-          </p>
-          <Link href="/login" className="text-sm text-accent underline-offset-4 hover:underline">
-            Go to login
-          </Link>
-        </div>
+        <p role="status" className={alertSuccessClass}>
+          Your password has been updated.
+        </p>
       ) : (
         <form onSubmit={handleSubmit} noValidate className="flex flex-col gap-5">
           {!token && (
             <p role="alert" className={alertErrorClass}>
-              Reset token is missing from the URL.
+              Open the full link in your password reset email.
             </p>
           )}
 
@@ -141,7 +137,7 @@ function ResetPasswordForm() {
       )}
 
       <Link href="/login" className="text-sm text-accent underline-offset-4 hover:underline">
-        Back to login
+        {done ? "Sign in" : "Return to the sign-in page"}
       </Link>
     </div>
   );
@@ -149,13 +145,7 @@ function ResetPasswordForm() {
 
 export default function ResetPasswordPage() {
   return (
-    <Suspense
-      fallback={
-        <p className="p-8 text-sm text-ink-soft" role="status">
-          Loading...
-        </p>
-      }
-    >
+    <Suspense fallback={<LoadingStatus message="Loading password reset..." className="glass-auth" />}>
       <ResetPasswordForm />
     </Suspense>
   );

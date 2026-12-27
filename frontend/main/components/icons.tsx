@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 
 const ICONS: Record<string, ReactNode> = {
+  sparkles: <path d="M9 4c.8 6.1 2 7.4 8 8.5-6 1-7.2 2.4-8 8.5-1-6.1-2.2-7.5-8-8.5C6.8 11.4 8 10.1 9 4ZM18 2c.5 3.1 1.2 4 4 4.5-2.8.5-3.5 1.4-4 4.5-.5-3.1-1.2-4-4-4.5 2.8-.5 3.5-1.4 4-4.5Z" />,
   arrow: <path d="M4 12h15m-6-6 6 6-6 6" />,
   diagonal: <path d="M6 18 18 6M6 6h12v12" />,
   pin: (
@@ -22,6 +23,13 @@ const ICONS: Record<string, ReactNode> = {
   close: <path d="m6 6 12 12M18 6 6 18" />,
   check: <path d="m5 12 4 4L19 6" />,
   chevron: <path d="m6 9 6 6 6-6" />,
+  flag: <path d="M5 21V4c6-5 8 5 15 0v11c-7 5-9-5-15 0" />,
+  clock: (
+    <>
+      <circle cx="12" cy="12" r="9" />
+      <path d="M12 7v5l3 2" />
+    </>
+  ),
   mail: (
     <>
       <rect x="3" y="5" width="18" height="14" rx="3" />

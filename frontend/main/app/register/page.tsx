@@ -43,10 +43,10 @@ export default function RegisterPage() {
     const passwordError = validateNewPassword(password);
     if (passwordError) nextErrors.password = passwordError;
     if (!passwordError && password === email.trim().toLowerCase()) {
-      nextErrors.password = "Password must not equal your email.";
+      nextErrors.password = "Choose a password that’s different from your email address.";
     }
     if (!passwordError && password === displayName.trim()) {
-      nextErrors.password = "Password must not equal your display name.";
+      nextErrors.password = "Choose a password that’s different from your display name.";
     }
     setErrors(nextErrors);
     if (Object.keys(nextErrors).length > 0) return;
@@ -65,7 +65,7 @@ export default function RegisterPage() {
           setFormError(err.message);
         }
       } else {
-        setFormError("Something went wrong. Please try again.");
+        setFormError("We couldn’t create your account. Please try again.");
       }
     } finally {
       setSubmitting(false);
@@ -73,7 +73,7 @@ export default function RegisterPage() {
   }
 
   return (
-    <div className="mx-auto flex w-full max-w-md flex-col gap-7 px-5 py-12 sm:py-16">
+    <div className="glass-auth glass-panel flex flex-col gap-7">
       <h1 className="font-display text-3xl leading-tight text-ink sm:text-4xl">
         Create an account
       </h1>
@@ -81,10 +81,10 @@ export default function RegisterPage() {
       {registered ? (
         <div className="flex flex-col gap-4">
           <p role="status" className={alertSuccessClass}>
-            Check your email to verify your account before logging in.
+            Open the link in your email to verify your account, then sign in.
           </p>
           <Link href="/login" className="text-sm text-accent underline-offset-4 hover:underline">
-            Go to login
+            Sign in
           </Link>
         </div>
       ) : (
@@ -163,14 +163,14 @@ export default function RegisterPage() {
             )}
 
             <button type="submit" disabled={submitting} className={`${buttonPrimary} w-full`}>
-              {submitting ? "Creating account..." : "Register"}
+              {submitting ? "Creating account..." : "Create account"}
             </button>
           </form>
 
           <p className="text-sm text-ink-soft">
             Already have an account?{" "}
             <Link href="/login" className="text-accent underline-offset-4 hover:underline">
-              Login
+              Sign in
             </Link>
           </p>
         </>

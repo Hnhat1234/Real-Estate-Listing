@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { AdminNav } from "@/components/AdminNav";
 import { ListingStatusBadge } from "@/components/ListingStatusBadge";
+import { LoadingStatus } from "@/components/LoadingStatus";
 import { RequireAuth, RequireRole } from "@/components/RequireAuth";
 import { ApiError, apiRequest } from "@/lib/api";
 import { formatPrice } from "@/lib/format";
@@ -27,7 +28,11 @@ function AdminListingsContent() {
   }, [load]);
 
   async function moderate(listing: AdminListing, action: "archive" | "unarchive") {
-    const reason = window.prompt(`Reason to ${action} "${listing.title}":`);
+    const reason = window.prompt(
+      action === "archive"
+        ? `Why are you archiving “${listing.title}”?`
+        : `Why are you restoring “${listing.title}” as a draft?`,
+    );
     if (!reason) return;
     setBusyId(listing.id);
     setError(null);
@@ -54,15 +59,13 @@ function AdminListingsContent() {
         </p>
       )}
       {listings === null && !error ? (
-        <p className="text-sm text-ink-soft" role="status">
-          Loading...
-        </p>
+        <LoadingStatus message="Loading listings..." />
       ) : listings && listings.length === 0 ? (
-        <div className="rounded-lg border border-dashed border-line-strong bg-surface p-8">
+        <div className="glass-panel rounded-[22px] p-5 sm:p-8">
           <p className="text-sm text-ink-soft">No listings found.</p>
         </div>
       ) : (
-        <ul className="divide-y divide-line overflow-hidden rounded-lg border border-line bg-surface">
+        <ul className="glass-panel glass-stagger divide-y divide-line overflow-hidden rounded-[22px]">
           {listings?.map((listing) => (
             <li
               key={listing.id}
@@ -95,7 +98,7 @@ function AdminListingsContent() {
                   onClick={() => moderate(listing, "unarchive")}
                   className={buttonGhostSmall}
                 >
-                  Unarchive
+                  Restore as draft
                 </button>
               )}
             </li>

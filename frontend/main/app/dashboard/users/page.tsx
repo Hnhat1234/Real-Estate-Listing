@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { AdminNav } from "@/components/AdminNav";
+import { LoadingStatus } from "@/components/LoadingStatus";
 import { RequireAuth, RequireRole } from "@/components/RequireAuth";
 import { ApiError, apiRequest } from "@/lib/api";
 import type { AdminAccount, Page, UserRole } from "@/lib/types";
@@ -30,7 +31,7 @@ function UsersContent() {
   }, [load]);
 
   async function updateUser(user: AdminAccount, field: "role" | "status", value: string) {
-    const reason = window.prompt(`Reason for updating ${user.email}:`);
+    const reason = window.prompt(`Why are you changing the ${field} for ${user.email}?`);
     if (!reason) return;
     setBusyId(user.id);
     setError(null);
@@ -57,15 +58,13 @@ function UsersContent() {
         </p>
       )}
       {users === null && !error ? (
-        <p className="text-sm text-ink-soft" role="status">
-          Loading...
-        </p>
+        <LoadingStatus message="Loading users..." />
       ) : users && users.length === 0 ? (
-        <div className="rounded-lg border border-dashed border-line-strong bg-surface p-8">
+        <div className="glass-panel rounded-[22px] p-5 sm:p-8">
           <p className="text-sm text-ink-soft">No users found.</p>
         </div>
       ) : (
-        <ul className="divide-y divide-line overflow-hidden rounded-lg border border-line bg-surface">
+        <ul className="glass-panel glass-stagger divide-y divide-line overflow-hidden rounded-[22px]">
           {users?.map((user) => (
             <li
               key={user.id}
@@ -90,7 +89,7 @@ function UsersContent() {
                   disabled={busyId === user.id}
                   onChange={(event) => updateUser(user, "role", event.target.value)}
                   aria-label={`Role for ${user.email}`}
-                  className="rounded-md border border-line bg-surface px-2.5 py-1.5 text-sm text-ink"
+                  className="glass-field rounded-xl px-2.5 py-1.5 text-sm text-ink"
                 >
                   <option value="user">user</option>
                   <option value="agent">agent</option>

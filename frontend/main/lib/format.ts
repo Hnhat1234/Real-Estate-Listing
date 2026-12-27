@@ -12,7 +12,7 @@ export function formatAddress(address: AddressLike): string {
 }
 
 export function formatPrice(amount: number, currency: string): string {
-  return `${amount.toLocaleString("en-US")} ${currency}`;
+  return `${amount.toLocaleString("en-US")}\u00a0${currency}`;
 }
 
 export function formatDistance(meters: number): string {
@@ -21,8 +21,8 @@ export function formatDistance(meters: number): string {
 }
 
 export const LISTING_TYPE_OPTIONS = [
-  { value: "for_rent", label: "For Rent" },
-  { value: "for_sale", label: "For Sale" },
+  { value: "for_rent", label: "For rent" },
+  { value: "for_sale", label: "For sale" },
   { value: "transfer", label: "Transfer" },
 ];
 

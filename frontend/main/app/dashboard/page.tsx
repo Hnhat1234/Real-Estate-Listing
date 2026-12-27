@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { AdminNav } from "@/components/AdminNav";
 import { ListingCard } from "@/components/ListingCard";
 import { ListingSkeletonGrid } from "@/components/ListingSkeletonGrid";
+import { LoadingStatus } from "@/components/LoadingStatus";
 import { RequireAuth, RequireRole } from "@/components/RequireAuth";
 import { ApiError, apiRequest } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
@@ -17,6 +18,17 @@ import {
 } from "@/lib/ui";
 
 const DASHBOARD_ROLES: UserRole[] = ["agent", "admin"];
+
+const PUBLISH_REQUIREMENTS: Record<string, string> = {
+  title: "a title of at least 5 characters",
+  propertyType: "a property type",
+  priceAmount: "a price above zero",
+  currency: "a currency",
+  "address.city": "a city",
+  "address.country": "a country code",
+  location: "the property’s location",
+  image: "at least one approved photo",
+};
 
 function AgentDashboard() {
   const [listings, setListings] = useState<ListingSummary[] | null>(null);
@@ -67,12 +79,14 @@ function AgentDashboard() {
           Array.isArray(details.missing) &&
           details.missing.length > 0
         ) {
-          setActionError(`${err.message} Missing: ${details.missing.join(", ")}.`);
+          const requirements = details.missing.map((key) => PUBLISH_REQUIREMENTS[key] ?? key);
+          const missing = new Intl.ListFormat("en").format(requirements);
+          setActionError(`To publish this listing, you need ${missing}.`);
         } else {
           setActionError(err.message);
         }
       } else {
-        setActionError("Something went wrong. Please try again.");
+        setActionError("We couldn’t update this listing. Please try again.");
       }
     } finally {
       setBusyId(null);
@@ -101,20 +115,18 @@ function AgentDashboard() {
 
       {error ? null : listings === null ? (
         <>
-          <p role="status" className="sr-only">
-            Loading your listings...
-          </p>
+          <LoadingStatus message="Loading your listings..." className="self-start" />
           <ListingSkeletonGrid className="sm:grid-cols-2 lg:grid-cols-3" />
         </>
       ) : listings.length === 0 ? (
-        <div className="flex flex-col items-start gap-3 rounded-lg border border-dashed border-line-strong bg-surface p-8">
+        <div className="glass-panel flex flex-col items-start gap-3 rounded-[22px] p-5 sm:p-8">
           <p className="font-display text-2xl text-ink">No listings yet</p>
           <p className="text-sm text-ink-soft">
-            Use New listing to add your first property.
+            Select New listing to save your first draft.
           </p>
         </div>
       ) : (
-        <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
+        <div className="glass-stagger grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
           {listings.map((listing) => (
             <ListingCard
               key={listing.id}
@@ -180,7 +192,7 @@ const ADMIN_CARDS = [
   {
     href: "/dashboard/listings",
     title: "Listings",
-    description: "Archive or restore published listings.",
+    description: "Archive listings or restore them as drafts.",
   },
 ];
 
@@ -189,12 +201,12 @@ function AdminDashboard() {
     <div className="mx-auto flex w-full max-w-4xl flex-col gap-7 px-5 py-10 sm:px-8 sm:py-14">
       <h1 className="font-display text-3xl leading-tight text-ink sm:text-4xl">Dashboard</h1>
       <AdminNav />
-      <div className="grid gap-4 sm:grid-cols-2">
+      <div className="glass-stagger grid gap-4 sm:grid-cols-2">
         {ADMIN_CARDS.map((card) => (
           <Link
             key={card.href}
             href={card.href}
-            className="flex flex-col gap-2 rounded-lg border border-line bg-surface p-5 transition-colors hover:border-line-strong"
+            className="glass-panel glass-action flex flex-col gap-2 rounded-[22px] p-6 hover:text-accent"
           >
             <span className="font-display text-2xl leading-none text-ink">{card.title}</span>
             <span className="text-sm text-ink-soft">{card.description}</span>

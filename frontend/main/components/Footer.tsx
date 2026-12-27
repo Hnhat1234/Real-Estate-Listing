@@ -1,10 +1,11 @@
 import Link from "next/link";
+import { GlidePane } from "./GlidePane";
 import { Icon } from "./icons";
 
 const LINKS = [
-  { href: "/#homes", label: "The homes" },
-  { href: "/about", label: "About" },
-  { href: "/faq", label: "The answers" },
+  { href: "/#homes", label: "Listings" },
+  { href: "/about", label: "About us" },
+  { href: "/faq", label: "FAQ" },
   { href: "/contact", label: "Contact" },
 ];
 
@@ -15,7 +16,7 @@ const LEGAL_LINKS = [
 
 export function Footer() {
   return (
-    <footer className="bg-surface pb-6 pt-10 sm:pt-14">
+    <footer className="glass-panel pb-6 pt-10 sm:pt-14">
       <div className="mx-auto w-full max-w-[1440px] px-5 sm:px-9 lg:px-[clamp(22px,5vw,76px)]">
         <div className="flex flex-wrap items-center justify-between gap-8">
           <div>
@@ -35,29 +36,29 @@ export function Footer() {
                 Real Estate Portal<span className="text-accent">.</span>
               </span>
             </Link>
-            <p className="mt-3 text-[15px] text-ink-soft">A good place to begin.</p>
           </div>
           <nav
             aria-label="Footer navigation"
-            className="flex flex-wrap gap-x-5 gap-y-3 text-[15px] sm:ml-auto sm:gap-x-7"
+            className="relative isolate -mx-2.5 grid grid-cols-2 gap-1 text-[15px] min-[410px]:flex min-[410px]:flex-wrap sm:mx-0 sm:ml-auto"
           >
+            <GlidePane />
             {LINKS.map((link) => (
               <Link
                 key={link.href}
                 href={link.href}
-                className="text-ink transition-colors hover:text-accent"
+                className="rounded-full px-2.5 py-2 text-ink transition-colors hover:text-accent sm:px-3"
               >
                 {link.label}
               </Link>
             ))}
           </nav>
-          <Link
-            href="/#top"
+          <a
+            href="#main"
             aria-label="Back to top"
-            className="hidden h-[46px] w-[46px] flex-shrink-0 items-center justify-center rounded-full bg-lilac text-accent transition-colors hover:bg-accent-soft sm:flex"
+            className="glass-button hidden size-[46px] shrink-0 items-center justify-center rounded-full text-accent sm:flex"
           >
             <Icon name="arrow" className="h-6 w-6 -rotate-90" />
-          </Link>
+          </a>
         </div>
 
         <div className="mt-8 flex flex-col gap-2 border-t border-line pt-5 text-xs text-ink-soft sm:flex-row sm:justify-between">

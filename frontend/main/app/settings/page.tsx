@@ -66,7 +66,7 @@ function SettingsContent() {
       setEmail(updated.email);
       setProfileSaved(true);
     } catch (err) {
-      setProfileError(err instanceof ApiError ? err.message : "Something went wrong. Please try again.");
+      setProfileError(err instanceof ApiError ? err.message : "We couldn’t save your profile. Please try again.");
     } finally {
       setProfileSubmitting(false);
     }
@@ -96,7 +96,7 @@ function SettingsContent() {
       await logout();
       router.replace("/login");
     } catch (err) {
-      setPasswordError(err instanceof ApiError ? err.message : "Something went wrong. Please try again.");
+      setPasswordError(err instanceof ApiError ? err.message : "We couldn’t change your password. Please try again.");
     } finally {
       setPasswordSubmitting(false);
     }
@@ -106,7 +106,7 @@ function SettingsContent() {
     <div className="mx-auto flex w-full max-w-2xl flex-col gap-10 px-5 py-10 sm:px-8 sm:py-14">
       <h1 className="font-display text-3xl leading-tight text-ink sm:text-4xl">Settings</h1>
 
-      <section className="flex flex-col gap-5">
+      <section className="glass-panel flex flex-col gap-5 rounded-[22px] p-5 sm:p-7">
         <h2 className="text-base font-semibold text-ink">Profile</h2>
         <form onSubmit={handleProfileSubmit} className="flex flex-col gap-5">
           <div className="flex flex-col gap-1.5">
@@ -128,12 +128,16 @@ function SettingsContent() {
             </label>
             <input
               id="email"
+              aria-describedby="email-hint"
               type="email"
               required
               value={email}
               onChange={(event) => setEmail(event.target.value)}
               className={inputClass}
             />
+            <p id="email-hint" className={hintClass}>
+              Changing your email signs you out. Verify the new address before you sign in again.
+            </p>
           </div>
 
           {profileError && (
@@ -154,7 +158,7 @@ function SettingsContent() {
         </form>
       </section>
 
-      <section className="flex flex-col gap-5 border-t border-line pt-10">
+      <section className="glass-panel flex flex-col gap-5 rounded-[22px] p-5 sm:p-7">
         <h2 className="text-base font-semibold text-ink">Change password</h2>
 
         <form onSubmit={handlePasswordSubmit} className="flex flex-col gap-5">

@@ -13,7 +13,7 @@ const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 const ALLOWED_TYPES = ["image/jpeg", "image/png"];
 
 function errorMessage(err: unknown): string {
-  return err instanceof Error ? err.message : "Image upload failed.";
+  return err instanceof Error ? err.message : "We couldn’t update the photos. Please try again.";
 }
 
 export function ListingImageManager({
@@ -36,11 +36,11 @@ export function ListingImageManager({
 
     setError(null);
     if (!ALLOWED_TYPES.includes(file.type)) {
-      setError("Only JPEG and PNG images are supported.");
+      setError("Choose a JPEG or PNG photo.");
       return;
     }
     if (file.size > MAX_IMAGE_BYTES) {
-      setError("Images must be 5 MiB or smaller.");
+      setError("Choose a photo no larger than 5 MB.");
       return;
     }
 
@@ -68,7 +68,7 @@ export function ListingImageManager({
   }
 
   async function handleDelete(imageId: string) {
-    if (!window.confirm("Delete this image?")) return;
+    if (!window.confirm("Delete this photo?")) return;
     setBusyId(imageId);
     setError(null);
     try {
@@ -82,16 +82,16 @@ export function ListingImageManager({
   }
 
   return (
-    <section className="flex flex-col gap-4 rounded-lg border border-line bg-surface p-5">
+    <section className="glass-panel flex flex-col gap-4 rounded-[22px] p-5 sm:p-7">
       <div className="flex flex-wrap items-center justify-between gap-4">
-        <h2 className="text-base font-semibold text-ink">Images</h2>
+        <h2 className="text-base font-semibold text-ink">Photos</h2>
         <button
           type="button"
           onClick={() => fileInputRef.current?.click()}
           disabled={uploading}
           className={buttonPrimarySmall}
         >
-          {uploading ? "Uploading..." : "Upload image"}
+          {uploading ? "Uploading..." : "Add photo"}
         </button>
         <input
           ref={fileInputRef}
@@ -109,10 +109,10 @@ export function ListingImageManager({
       )}
 
       {images.length === 0 ? (
-        <div className="flex flex-col gap-1 rounded-md border border-dashed border-line-strong p-6 text-sm">
-          <p className="font-medium text-ink">No images yet</p>
+        <div className="glass-panel flex flex-col gap-1 rounded-[22px] p-5 text-sm sm:p-8">
+          <p className="font-medium text-ink">No photos yet</p>
           <p className="text-ink-soft">
-            Upload JPEG or PNG photos up to 5 MB to publish this listing.
+            Add a JPEG or PNG photo up to 5 MB. At least one photo must pass review before you can publish.
           </p>
         </div>
       ) : (
@@ -120,9 +120,9 @@ export function ListingImageManager({
           {images.map((image) => (
             <div
               key={image.id}
-              className="flex flex-col overflow-hidden rounded-md border border-line bg-surface"
+              className="glass-panel flex min-w-0 flex-col overflow-hidden rounded-[22px]"
             >
-              <div className="flex aspect-[4/3] items-center justify-center border-b border-line bg-wash text-xs text-ink-soft">
+              <div className="relative m-1.5 mb-0 flex aspect-[4/3] items-center justify-center overflow-hidden rounded-[17px] bg-wash text-xs text-ink-soft">
                 {image.url ? (
                   <img
                     src={image.url}
@@ -131,19 +131,19 @@ export function ListingImageManager({
                     className="h-full w-full object-cover"
                   />
                 ) : (
-                  "No image"
+                  "Photo unavailable"
                 )}
-              </div>
-              <div className="flex flex-col gap-1.5 p-2.5 text-xs">
-                <span className="w-fit rounded-xs bg-wash px-1.5 py-0.5 font-medium capitalize text-ink-soft">
+                <span className="glass-chip absolute left-2 top-2 rounded-full px-2.5 py-1 font-medium capitalize text-ink">
                   {image.status}
                 </span>
+              </div>
+              <div className="flex flex-col gap-1.5 p-3 text-xs">
                 {image.labels.length > 0 && (
                   <div className="flex flex-wrap gap-1">
                     {image.labels.map((label) => (
                       <span
                         key={label.name}
-                        className="rounded-xs border border-line px-1.5 py-0.5 text-[11px] text-ink-soft"
+                        className="rounded-full border border-line px-2 py-0.5 text-[11px] text-ink-soft"
                       >
                         {label.name}
                       </span>

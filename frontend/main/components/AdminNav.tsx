@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { GlidePane } from "./GlidePane";
 
 const TABS = [
   { href: "/dashboard", label: "Overview" },
@@ -10,13 +11,14 @@ const TABS = [
 ];
 
 export function AdminNav() {
-  const pathname = usePathname();
+  const pathname = usePathname().replace(/\/$/, "");
 
   return (
     <nav
-      className="flex flex-wrap items-center gap-1 border-b border-line text-sm"
+      className="glass-panel relative isolate flex w-fit flex-wrap items-center gap-1 rounded-full p-1 text-sm"
       aria-label="Admin sections"
     >
+      <GlidePane />
       {TABS.map((tab) => {
         const active = pathname === tab.href;
         return (
@@ -24,11 +26,7 @@ export function AdminNav() {
             key={tab.href}
             href={tab.href}
             aria-current={active ? "page" : undefined}
-            className={`-mb-px border-b-2 px-3 py-2 transition-colors ${
-              active
-                ? "border-accent font-medium text-ink"
-                : "border-transparent text-ink-soft hover:text-ink"
-            }`}
+            className="rounded-full px-3 py-2 text-ink-soft transition-colors hover:text-ink aria-[current=page]:font-medium aria-[current=page]:text-accent"
           >
             {tab.label}
           </Link>

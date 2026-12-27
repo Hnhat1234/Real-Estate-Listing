@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { LoadingStatus } from "@/components/LoadingStatus";
+import { alertErrorClass } from "@/lib/ui";
 
 const GOOGLE_MAPS_API_KEY = process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY ?? "";
 const DEFAULT_CENTER = { lat: 10.8231, lng: 106.6297 };
@@ -219,23 +221,20 @@ export function LocationPicker({ lat, lng, onChange }: LocationPickerProps) {
 
   return (
     <div className="flex flex-col gap-2">
-      <div
-        ref={containerRef}
-        className="h-80 w-full overflow-hidden rounded-lg border border-line bg-wash"
-      />
+      <div className="glass-panel rounded-[22px] p-1.5">
+        <div ref={containerRef} className="h-80 w-full overflow-hidden rounded-[17px] bg-wash" />
+      </div>
       {status === "loading" && (
-        <p className="text-xs text-ink-soft" role="status">
-          Loading map...
-        </p>
+        <LoadingStatus message="Loading map..." />
       )}
       {status === "error" && (
-        <p className="text-xs text-ink-soft" role="alert">
-          Unable to load Google Maps. Enter coordinates manually below.
+        <p className={alertErrorClass} role="alert">
+          The map couldn’t load. Enter the latitude and longitude below.
         </p>
       )}
       {status === "ready" && (
         <p className="text-xs text-ink-soft">
-          Click on the map to select the listing location.
+          Select the property’s location on the map.
         </p>
       )}
     </div>
