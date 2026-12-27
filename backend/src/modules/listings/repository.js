@@ -1,7 +1,7 @@
 const { forbiddenError, notFoundError } = require('../../lib/errors');
 
 const LISTING_COLUMNS = `
-  l.id, l.owner_id, l.title, l.description, l.property_type, l.status,
+  l.id, l.owner_id, l.title, l.description, l.property_type, l.listing_type, l.status,
   l.price_amount, l.currency, l.bedrooms, l.bathrooms, l.area_sqm,
   l.address_line1, l.city, l.state, l.postal_code, l.country,
   ST_Y(l.location::geometry) AS lat, ST_X(l.location::geometry) AS lng,

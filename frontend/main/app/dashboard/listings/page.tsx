@@ -2,9 +2,12 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { AdminNav } from "@/components/AdminNav";
+import { ListingStatusBadge } from "@/components/ListingStatusBadge";
 import { RequireAuth, RequireRole } from "@/components/RequireAuth";
 import { ApiError, apiRequest } from "@/lib/api";
+import { formatPrice } from "@/lib/format";
 import type { AdminListing, Page, UserRole } from "@/lib/types";
+import { alertErrorClass, buttonGhostSmall } from "@/lib/ui";
 
 const ADMIN_ROLES: UserRole[] = ["admin"];
 
@@ -42,37 +45,45 @@ function AdminListingsContent() {
   }
 
   return (
-    <div className="mx-auto flex max-w-4xl flex-col gap-6 px-6 py-12">
-      <h1 className="text-2xl font-semibold">Dashboard</h1>
+    <div className="mx-auto flex w-full max-w-4xl flex-col gap-7 px-5 py-10 sm:px-8 sm:py-14">
+      <h1 className="font-display text-3xl leading-tight text-ink sm:text-4xl">Dashboard</h1>
       <AdminNav />
       {error && (
-        <p role="alert" className="text-sm text-red-600 dark:text-red-400">
+        <p role="alert" className={alertErrorClass}>
           {error}
         </p>
       )}
       {listings === null && !error ? (
-        <p className="text-sm text-zinc-500 dark:text-zinc-400">Loading...</p>
+        <p className="text-sm text-ink-soft" role="status">
+          Loading...
+        </p>
       ) : listings && listings.length === 0 ? (
-        <p className="text-sm text-zinc-500 dark:text-zinc-400">No listings found.</p>
+        <div className="rounded-lg border border-dashed border-line-strong bg-surface p-8">
+          <p className="text-sm text-ink-soft">No listings found.</p>
+        </div>
       ) : (
-        <ul className="flex flex-col gap-2">
+        <ul className="divide-y divide-line overflow-hidden rounded-lg border border-line bg-surface">
           {listings?.map((listing) => (
             <li
               key={listing.id}
-              className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-zinc-200 p-4 text-sm dark:border-zinc-800"
+              className="flex flex-wrap items-center justify-between gap-4 px-4 py-3.5 text-sm"
             >
-              <div>
-                <p className="font-medium">{listing.title}</p>
-                <p className="text-zinc-500 dark:text-zinc-400">
-                  {listing.status} · {listing.priceAmount} {listing.currency} · {listing.city}
-                </p>
+              <div className="flex min-w-0 flex-col gap-1.5">
+                <p className="font-medium text-ink">{listing.title}</p>
+                <div className="flex flex-wrap items-center gap-3 text-ink-soft">
+                  <ListingStatusBadge status={listing.status} />
+                  <span className="tabular-nums">
+                    {formatPrice(listing.priceAmount, listing.currency)}
+                  </span>
+                  <span>{listing.city}</span>
+                </div>
               </div>
               {listing.status === "published" && (
                 <button
                   type="button"
                   disabled={busyId === listing.id}
                   onClick={() => moderate(listing, "archive")}
-                  className="rounded-md border border-zinc-300 px-3 py-1 text-sm hover:bg-zinc-100 disabled:opacity-60 dark:border-zinc-700 dark:hover:bg-zinc-900"
+                  className={buttonGhostSmall}
                 >
                   Archive
                 </button>
@@ -82,7 +93,7 @@ function AdminListingsContent() {
                   type="button"
                   disabled={busyId === listing.id}
                   onClick={() => moderate(listing, "unarchive")}
-                  className="rounded-md border border-zinc-300 px-3 py-1 text-sm hover:bg-zinc-100 disabled:opacity-60 dark:border-zinc-700 dark:hover:bg-zinc-900"
+                  className={buttonGhostSmall}
                 >
                   Unarchive
                 </button>

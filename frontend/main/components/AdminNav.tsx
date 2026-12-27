@@ -4,6 +4,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 
 const TABS = [
+  { href: "/dashboard", label: "Overview" },
   { href: "/dashboard/users", label: "Users" },
   { href: "/dashboard/listings", label: "Listings" },
 ];
@@ -12,18 +13,22 @@ export function AdminNav() {
   const pathname = usePathname();
 
   return (
-    <nav className="flex flex-wrap gap-2 text-sm">
+    <nav
+      className="flex flex-wrap items-center gap-1 border-b border-line text-sm"
+      aria-label="Admin sections"
+    >
       {TABS.map((tab) => {
         const active = pathname === tab.href;
         return (
           <Link
             key={tab.href}
             href={tab.href}
-            className={
+            aria-current={active ? "page" : undefined}
+            className={`-mb-px border-b-2 px-3 py-2 transition-colors ${
               active
-                ? "rounded-md border border-zinc-900 bg-zinc-900 px-3 py-1 text-white dark:border-white dark:bg-white dark:text-black"
-                : "rounded-md border border-zinc-300 px-3 py-1 hover:bg-zinc-100 dark:border-zinc-700 dark:hover:bg-zinc-900"
-            }
+                ? "border-accent font-medium text-ink"
+                : "border-transparent text-ink-soft hover:text-ink"
+            }`}
           >
             {tab.label}
           </Link>

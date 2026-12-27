@@ -8,6 +8,7 @@ import { ListingImageManager } from "@/components/ListingImageManager";
 import { RequireAuth, RequireRole } from "@/components/RequireAuth";
 import { ApiError, apiRequest } from "@/lib/api";
 import type { ListingDetail, UserRole } from "@/lib/types";
+import { alertErrorClass } from "@/lib/ui";
 
 const LISTING_ROLES: UserRole[] = ["agent", "admin"];
 
@@ -36,24 +37,28 @@ function EditListingContent() {
   }, [id]);
 
   return (
-    <div className="mx-auto flex max-w-2xl flex-col gap-6 px-6 py-12">
-      <div className="flex items-center justify-between gap-4">
-        <h1 className="text-2xl font-semibold">Edit listing</h1>
-        <Link href="/dashboard" className="text-sm hover:underline">
+    <div className="mx-auto flex w-full max-w-3xl flex-col gap-7 px-5 py-10 sm:px-8 sm:py-14">
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <h1 className="font-display text-3xl leading-tight text-ink sm:text-4xl">
+          Edit listing
+        </h1>
+        <Link href="/dashboard" className="text-sm text-ink-soft transition-colors hover:text-ink">
           Back to dashboard
         </Link>
       </div>
 
       {!id ? (
-        <p role="alert" className="text-sm text-red-600 dark:text-red-400">
+        <p role="alert" className={alertErrorClass}>
           Listing ID is missing.
         </p>
       ) : error ? (
-        <p role="alert" className="text-sm text-red-600 dark:text-red-400">
+        <p role="alert" className={alertErrorClass}>
           {error}
         </p>
       ) : !listing ? (
-        <p className="text-sm text-zinc-500 dark:text-zinc-400">Loading listing...</p>
+        <p className="text-sm text-ink-soft" role="status">
+          Loading listing...
+        </p>
       ) : (
         <>
           <ListingForm
@@ -76,7 +81,13 @@ export default function EditListingPage() {
   return (
     <RequireAuth>
       <RequireRole roles={LISTING_ROLES}>
-        <Suspense fallback={<p className="p-8 text-sm text-zinc-500 dark:text-zinc-400">Loading...</p>}>
+        <Suspense
+          fallback={
+            <p className="p-8 text-sm text-ink-soft" role="status">
+              Loading...
+            </p>
+          }
+        >
           <EditListingContent />
         </Suspense>
       </RequireRole>

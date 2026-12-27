@@ -10,17 +10,21 @@ export function RequireAuth({ children }: { children: ReactNode }) {
   const router = useRouter();
 
   useEffect(() => {
-    if (status === "anonymous") {
+    if (status === "anonymous" || (status === "authenticated" && user && !user.emailVerified)) {
       const returnTo =
         typeof window !== "undefined"
           ? `${window.location.pathname}${window.location.search}`
           : "/dashboard";
       router.replace(`/login?returnTo=${encodeURIComponent(returnTo)}`);
     }
-  }, [status, router]);
+  }, [status, user, router]);
 
   if (status === "loading") {
-    return <p className="p-8 text-sm text-zinc-500 dark:text-zinc-400">Checking session...</p>;
+    return (
+      <p className="p-8 text-sm text-ink-soft" role="status">
+        Checking session...
+      </p>
+    );
   }
   if (!user) return null;
   return <>{children}</>;
@@ -31,7 +35,7 @@ export function RequireRole({ roles, children }: { roles: UserRole[]; children: 
   const router = useRouter();
 
   useEffect(() => {
-    if (status === "anonymous") {
+    if (status === "anonymous" || (status === "authenticated" && user && !user.emailVerified)) {
       router.replace("/login?returnTo=%2Fdashboard");
     } else if (status === "authenticated" && user && !roles.includes(user.role)) {
       router.replace("/profile");
@@ -39,7 +43,11 @@ export function RequireRole({ roles, children }: { roles: UserRole[]; children: 
   }, [status, user, roles, router]);
 
   if (status === "loading") {
-    return <p className="p-8 text-sm text-zinc-500 dark:text-zinc-400">Checking session...</p>;
+    return (
+      <p className="p-8 text-sm text-ink-soft" role="status">
+        Checking session...
+      </p>
+    );
   }
   if (!user) return null;
   if (!roles.includes(user.role)) return null;

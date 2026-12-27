@@ -2,6 +2,11 @@
 
 import { useRef, useState, type ChangeEvent } from "react";
 import { apiRequest, apiUpload } from "@/lib/api";
+import {
+  alertErrorClass,
+  buttonDangerSmall,
+  buttonPrimarySmall,
+} from "@/lib/ui";
 import type { ListingImage } from "@/lib/types";
 
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
@@ -77,14 +82,14 @@ export function ListingImageManager({
   }
 
   return (
-    <section className="flex flex-col gap-4 rounded-lg border border-zinc-200 p-4 dark:border-zinc-800">
-      <div className="flex items-center justify-between gap-4">
-        <h2 className="text-lg font-medium">Images</h2>
+    <section className="flex flex-col gap-4 rounded-lg border border-line bg-surface p-5">
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <h2 className="text-base font-semibold text-ink">Images</h2>
         <button
           type="button"
           onClick={() => fileInputRef.current?.click()}
           disabled={uploading}
-          className="rounded-md bg-zinc-900 px-3 py-2 text-sm font-medium text-white hover:bg-zinc-700 disabled:opacity-60 dark:bg-white dark:text-black dark:hover:bg-zinc-200"
+          className={buttonPrimarySmall}
         >
           {uploading ? "Uploading..." : "Upload image"}
         </button>
@@ -98,21 +103,26 @@ export function ListingImageManager({
       </div>
 
       {error && (
-        <p role="alert" className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700 dark:bg-red-950 dark:text-red-300">
+        <p role="alert" className={alertErrorClass}>
           {error}
         </p>
       )}
 
       {images.length === 0 ? (
-        <p className="text-sm text-zinc-500 dark:text-zinc-400">No images uploaded.</p>
+        <div className="flex flex-col gap-1 rounded-md border border-dashed border-line-strong p-6 text-sm">
+          <p className="font-medium text-ink">No images yet</p>
+          <p className="text-ink-soft">
+            Upload JPEG or PNG photos up to 5 MB to publish this listing.
+          </p>
+        </div>
       ) : (
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
           {images.map((image) => (
             <div
               key={image.id}
-              className="flex flex-col overflow-hidden rounded-md border border-zinc-200 dark:border-zinc-800"
+              className="flex flex-col overflow-hidden rounded-md border border-line bg-surface"
             >
-              <div className="flex aspect-[4/3] items-center justify-center bg-zinc-100 text-xs text-zinc-500 dark:bg-zinc-900 dark:text-zinc-400">
+              <div className="flex aspect-[4/3] items-center justify-center border-b border-line bg-wash text-xs text-ink-soft">
                 {image.url ? (
                   <img
                     src={image.url}
@@ -124,18 +134,27 @@ export function ListingImageManager({
                   "No image"
                 )}
               </div>
-              <div className="flex flex-col gap-1 p-2 text-xs">
-                <span className="capitalize">{image.status}</span>
+              <div className="flex flex-col gap-1.5 p-2.5 text-xs">
+                <span className="w-fit rounded-xs bg-wash px-1.5 py-0.5 font-medium capitalize text-ink-soft">
+                  {image.status}
+                </span>
                 {image.labels.length > 0 && (
-                  <span className="truncate text-zinc-500 dark:text-zinc-400">
-                    {image.labels.map((label) => label.name).join(", ")}
-                  </span>
+                  <div className="flex flex-wrap gap-1">
+                    {image.labels.map((label) => (
+                      <span
+                        key={label.name}
+                        className="rounded-xs border border-line px-1.5 py-0.5 text-[11px] text-ink-soft"
+                      >
+                        {label.name}
+                      </span>
+                    ))}
+                  </div>
                 )}
                 <button
                   type="button"
                   disabled={busyId === image.id}
                   onClick={() => handleDelete(image.id)}
-                  className="mt-1 self-start text-red-600 hover:underline disabled:opacity-60 dark:text-red-400"
+                  className={`${buttonDangerSmall} mt-1 self-start`}
                 >
                   {busyId === image.id ? "Deleting..." : "Delete"}
                 </button>

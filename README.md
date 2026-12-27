@@ -54,19 +54,18 @@ flowchart LR
   end
 ```
 
-CloudFront fronts the website bucket, image bucket, and API Gateway. API Gateway invokes the backend Lambda inside the VPC (direct RDS access, no RDS Proxy) for auth, listing/search/admin APIs, and database work, and the public image Lambda outside the VPC for image upload/object and processing routes. The public image Lambda is the only function that interacts with S3 and Rekognition (presigned uploads, media object checks/reads/deletes, and `DetectLabels`/`DetectModerationLabels`); it invokes the private backend for authentication, authorization, and database reads/writes. The browser uploads photos directly to S3, and S3 `ObjectCreated` events under `listings/` also trigger the public image Lambda. See [AWS architecture](docs/AWS.md).
+CloudFront fronts the website bucket, image bucket, and API Gateway. API Gateway invokes the backend Lambda inside the VPC (direct RDS access, no RDS Proxy) for auth, listing/search/admin APIs, and database work, and the public Lambda outside the VPC for image upload/object and processing routes. The public Lambda is the only function that interacts with S3, Rekognition, and Gmail SMTP (presigned uploads, media object checks/reads/deletes, `DetectLabels`/`DetectModerationLabels`, and queued verification/reset emails); it invokes the private backend for authentication, authorization, and database reads/writes, including email job completion. The browser uploads photos directly to S3, and S3 `ObjectCreated` events under `listings/` also trigger the public Lambda. See [AWS architecture](docs/AWS.md).
 
 ## Directory Structure
 
 ```
 .github/      CI/CD workflows
-aws/          Placeholder for the planned AWS CDK app
 database/     Initial PostgreSQL and PostGIS schema
 backend/      Node.js Lambda service
 frontend/     Next.js app (static build for S3)
 docs/         Architecture, design, and operational documentation
 scripts/      Local development and release helper scripts
-public_lambda/ Public Lambda for S3 uploads/objects and Rekognition (image routes).
+public_lambda/ Public Lambda for S3 uploads/objects, Rekognition, and Gmail SMTP email jobs.
 ```
 
 ## Getting Started
@@ -86,6 +85,7 @@ Environment variables:
 | --- | --- | --- |
 | `NEXT_PUBLIC_API_URL` | frontend | API Gateway base URL |
 | `NEXT_PUBLIC_MAP_TILE_URL` | frontend | Map tile source |
+| `NEXT_PUBLIC_GOOGLE_MAPS_API_KEY` | frontend | Google Maps API key (Maps JavaScript + Embed APIs) |
 | `DB_HOST` / `DB_NAME` / `DB_USER` | backend | Local PostgreSQL or the private RDS instance endpoint. Load the DB user and password from Secrets Manager for deployed Lambdas. |
 | `MEDIA_BUCKET` | backend | Media bucket name |
 | `AUTH_JWT_SECRET` | backend | Local-only signing key; deployed value comes from Secrets Manager |
@@ -93,6 +93,9 @@ Environment variables:
 | `AUTH_JWT_ISSUER` / `AUTH_JWT_AUDIENCE` | backend | Token `iss` / `aud` claims |
 | `ACCESS_TOKEN_TTL_SECONDS` | backend | Access token lifetime (default 900) |
 | `REFRESH_TOKEN_TTL_DAYS` | backend | Refresh token lifetime (default 30) |
+| `SITE_URL` | backend | Public site origin used in email links (default `WEB_ORIGIN`) |
+| `GMAIL_USER` | public_lambda | Gmail address used as the SMTP sender |
+| `GMAIL_APP_PASSWORD` | public_lambda | Gmail app password for SMTP authentication |
 | `REKOGNITION_MIN_CONFIDENCE` | backend | Label confidence cutoff (default 75) |
 | `MODERATION_BLOCK_THRESHOLD` | backend | Moderation action cutoff (default 80) |
 | `LOG_LEVEL` | backend | `debug` / `info` / `warn` / `error` |
@@ -103,10 +106,6 @@ After installing dependencies, run `npm run build` and `npm test` in `backend/` 
 
 The planned integration and end-to-end tests are described in [docs/TESTING.md](docs/TESTING.md).
 
-## Deployment
-
-The course deployment defaults to `us-east-1`. Set `AWS_REGION` to `us-west-2` if using that region for all regional resources. Both GitHub Actions workflows give the repository variable `AWS_REGION` precedence over their `us-east-1` default. Use the provided `LabRole` for Lambda.
-
 ## Documentation
 
 - [docs/PLANS.md](docs/PLANS.md): roadmap, milestones, decisions, and open questions.
@@ -116,10 +115,6 @@ The course deployment defaults to `us-east-1`. Set `AWS_REGION` to `us-west-2` i
 - [docs/BACKEND.md](docs/BACKEND.md): Lambda service structure, JWT auth implementation, and media pipeline.
 - [docs/FRONTEND.md](docs/FRONTEND.md): Next.js rendering strategy, routes, and components.
 - [docs/TESTING.md](docs/TESTING.md): test strategy and tooling.
-
-## Status
-
-The repo has an Express Lambda handler serving `GET /health`, authentication, listing CRUD and public listing APIs, and listing-image management. Rekognition processing is packaged separately under `public_lambda`. The Next.js app currently contains auth pages and a dashboard shell; listing UI pages are planned. GitHub Actions previously updated Lambda and API Gateway and synced the static site to S3 in `ap-southeast-2`. The Learner Lab deployment is unverified. CDK stacks are still planned.
 
 ## Contributing
 

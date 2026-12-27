@@ -40,8 +40,8 @@ describe('listing APIs with PostgreSQL/PostGIS', { skip: process.env.RUN_LISTING
 
   beforeEach(async () => {
     await db.query('TRUNCATE users CASCADE');
-    agent = (await db.query(`INSERT INTO users(id,email,password_hash,role)
-      VALUES($1,'agent@example.test','unused-test-hash','agent') RETURNING *`, [randomUUID()])).rows[0];
+    agent = (await db.query(`INSERT INTO users(id,email,password_hash,role,email_verified_at)
+      VALUES($1,'agent@example.test','unused-test-hash','agent',now()) RETURNING *`, [randomUUID()])).rows[0];
     token = await require('../src/lib/jwt').signAccessToken(agent, randomUUID());
   });
 
@@ -171,5 +171,95 @@ describe('listing APIs with PostgreSQL/PostGIS', { skip: process.env.RUN_LISTING
     assert.equal(deleteImage.mock.callCount(), 1);
     assert.equal((await request('DELETE', `/listings/${id}`)).status, 204);
     assert.equal((await request('GET', `/listings/${id}`)).status, 404);
+  });
+
+  test('registration stays pending until email verification, then creates the verified account', async () => {
+    const email = 'new-user@example.test';
+    const password = 'correct horse battery staple';
+    const registered = await request('POST', '/auth/register', {
+      email, password, displayName: 'New User',
+    }, false);
+    assert.equal(registered.status, 202);
+    assert.equal(typeof registered.body.message, 'string');
+    assert.equal(Object.hasOwn(registered.body, 'accessToken'), false);
+
+    assert.equal((await db.query('SELECT id FROM users WHERE lower(email)=$1', [email])).rows.length, 0);
+    const pending = (await db.query(
+      'SELECT id, token_hash FROM pending_registrations WHERE email=$1', [email],
+    )).rows[0];
+    assert.ok(pending.token_hash);
+    assert.equal((await db.query(
+      'SELECT count(*)::int AS count FROM email_jobs WHERE recipient_email=$1', [email],
+    )).rows[0].count, 0);
+
+    const loginBefore = await request('POST', '/auth/login', { email, password }, false);
+    assert.equal(loginBefore.status, 401);
+    assert.equal(loginBefore.body.error.code, 'INVALID_CREDENTIALS');
+
+    const prepared = await handler({
+      operation: 'email.prepare', email, purpose: 'email_verification',
+    });
+    const verificationToken = decodeURIComponent(prepared.job.text.match(/verify-email\?token=([^\s]+)/)[1]);
+    const job = (await db.query(
+      'SELECT user_id, pending_registration_id, status FROM email_jobs WHERE id=$1',
+      [prepared.job.jobId],
+    )).rows[0];
+    assert.equal(job.user_id, null);
+    assert.equal(job.pending_registration_id, pending.id);
+    assert.equal(job.status, 'queued');
+
+    const verified = await request('POST', '/auth/verify-email', { token: verificationToken }, false);
+    assert.equal(verified.status, 204);
+    assert.equal((await db.query('SELECT id FROM pending_registrations WHERE id=$1', [pending.id])).rows.length, 0);
+    const created = (await db.query(
+      'SELECT id, email_verified_at FROM users WHERE lower(email)=$1', [email],
+    )).rows[0];
+    assert.ok(created.email_verified_at);
+    const linked = (await db.query(
+      'SELECT user_id, pending_registration_id FROM email_jobs WHERE recipient_email=$1', [email],
+    )).rows[0];
+    assert.equal(linked.user_id, created.id);
+    assert.equal(linked.pending_registration_id, null);
+
+    const login = await request('POST', '/auth/login', { email, password }, false);
+    assert.equal(login.status, 200);
+    assert.ok(login.body.accessToken);
+    assert.equal((await request('POST', '/auth/verify-email', { token: verificationToken }, false)).status, 204);
+
+    const { hashPassword } = require('../src/lib/password');
+    const unverified = (await db.query(
+      `INSERT INTO users (id,email,password_hash,display_name) VALUES ($1,$2,$3,'Legacy')
+       RETURNING *`,
+      [randomUUID(), 'legacy@example.test', await hashPassword(password)],
+    )).rows[0];
+    const previousToken = token;
+    token = await require('../src/lib/jwt').signAccessToken(unverified, randomUUID());
+    const me = await request('GET', '/me');
+    assert.equal(me.status, 403);
+    assert.equal(me.body.error.code, 'EMAIL_NOT_VERIFIED');
+    token = previousToken;
+    const blockedLogin = await request('POST', '/auth/login', {
+      email: 'legacy@example.test', password,
+    }, false);
+    assert.equal(blockedLogin.status, 403);
+    assert.equal(blockedLogin.body.error.code, 'EMAIL_NOT_VERIFIED');
+
+    const preparedLegacy = await handler({
+      operation: 'email.prepare', email: 'legacy@example.test', purpose: 'email_verification',
+    });
+    const legacyToken = decodeURIComponent(
+      preparedLegacy.job.text.match(/verify-email\?token=([^\s]+)/)[1],
+    );
+    const legacyJob = (await db.query(
+      'SELECT user_id, pending_registration_id FROM email_jobs WHERE id=$1',
+      [preparedLegacy.job.jobId],
+    )).rows[0];
+    assert.equal(legacyJob.user_id, unverified.id);
+    assert.equal(legacyJob.pending_registration_id, null);
+    const legacyVerified = await request('POST', '/auth/verify-email', {
+      token: legacyToken,
+    }, false);
+    assert.equal(legacyVerified.status, 204);
+    assert.ok((await db.query('SELECT email_verified_at FROM users WHERE id=$1', [unverified.id])).rows[0].email_verified_at);
   });
 });

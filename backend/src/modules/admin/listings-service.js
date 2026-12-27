@@ -3,7 +3,7 @@ const { notFoundError, conflictError } = require('../../lib/errors');
 const { assertAdminAccess } = require('./service');
 const { pageById } = require('../../lib/pagination');
 
-const LISTING_COLUMNS = `id, owner_id, title, description, property_type, status,
+const LISTING_COLUMNS = `id, owner_id, title, description, property_type, listing_type, status,
   price_amount, currency, area_sqm, city, country, created_at, updated_at, published_at`;
 
 function serializeListing(row) {
@@ -13,6 +13,7 @@ function serializeListing(row) {
     title: row.title,
     description: row.description,
     propertyType: row.property_type,
+    listingType: row.listing_type,
     status: row.status,
     priceAmount: Number(row.price_amount),
     currency: row.currency,

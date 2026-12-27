@@ -31,10 +31,16 @@ export interface Page<T> {
   nextCursor: string | null;
 }
 
+export interface LabelGroups {
+  Property: string[];
+  Room: string[];
+}
+
 export interface ListingSummary {
   id: string;
   title: string;
   propertyType: string;
+  listingType: string;
   status: string;
   priceAmount: number;
   currency: string;
@@ -44,8 +50,9 @@ export interface ListingSummary {
   address: { city: string; state: string | null; country: string };
   location: { lat: number; lng: number };
   coverImageUrl: string | null;
-  labels: string[];
+  labels: LabelGroups;
   publishedAt: string | null;
+  distanceMeters?: number;
 }
 
 export interface ListingImage {
@@ -64,6 +71,7 @@ export interface ListingDetail {
   title: string;
   description: string | null;
   propertyType: string;
+  listingType: string;
   status: "draft" | "published" | "archived";
   priceAmount: number;
   currency: string;
@@ -78,6 +86,7 @@ export interface ListingDetail {
     country: string;
   };
   location: { lat: number; lng: number };
+  labels: LabelGroups;
   publishedAt: string | null;
   createdAt: string;
   updatedAt: string;
@@ -89,6 +98,7 @@ export interface ListingInput {
   title: string;
   description?: string;
   propertyType: string;
+  listingType: string;
   priceAmount: number;
   currency: string;
   bedrooms?: number;
@@ -122,6 +132,7 @@ export interface AdminListing {
   title: string;
   description: string | null;
   propertyType: string;
+  listingType: string;
   status: "draft" | "published" | "archived";
   priceAmount: number;
   currency: string;

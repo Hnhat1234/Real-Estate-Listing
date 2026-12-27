@@ -6,6 +6,7 @@ const { getConfig } = require('../../lib/config');
 const { validationError } = require('../../lib/errors');
 
 const PROPERTY_TYPES = ['apartment', 'house', 'land', 'office'];
+const LISTING_TYPES = ['for_rent', 'for_sale', 'transfer'];
 const SORT_OPTIONS = ['relevance', 'newest', 'price_asc', 'price_desc', 'distance'];
 const CONTENT_TYPE_EXTENSIONS = {
   'image/jpeg': 'jpg',
@@ -16,6 +17,7 @@ const CREATE_FIELDS = [
   'title',
   'description',
   'propertyType',
+  'listingType',
   'priceAmount',
   'currency',
   'bedrooms',
@@ -142,6 +144,16 @@ function validateCreateListing(body) {
     });
   }
 
+  let listingType = 'for_sale';
+  if (body.listingType !== undefined) {
+    if (typeof body.listingType !== 'string' || !LISTING_TYPES.includes(body.listingType)) {
+      throw validationError(`listingType must be one of: ${LISTING_TYPES.join(', ')}.`, {
+        field: 'listingType',
+      });
+    }
+    listingType = body.listingType;
+  }
+
   if (body.priceAmount === undefined) {
     throw validationError('priceAmount is required.', { field: 'priceAmount' });
   }
@@ -182,6 +194,7 @@ function validateCreateListing(body) {
     title,
     description,
     propertyType: body.propertyType,
+    listingType,
     priceAmount,
     currency: body.currency,
     bedrooms,
@@ -227,6 +240,14 @@ function validateUpdateListing(body) {
       });
     }
     data.propertyType = body.propertyType;
+  }
+  if (body.listingType !== undefined) {
+    if (typeof body.listingType !== 'string' || !LISTING_TYPES.includes(body.listingType)) {
+      throw validationError(`listingType must be one of: ${LISTING_TYPES.join(', ')}.`, {
+        field: 'listingType',
+      });
+    }
+    data.listingType = body.listingType;
   }
   if (body.priceAmount !== undefined) {
     data.priceAmount = validateMoney(body.priceAmount, 'priceAmount');
@@ -544,6 +565,7 @@ function validateReorderImages(body) {
 
 module.exports = {
   PROPERTY_TYPES,
+  LISTING_TYPES,
   SORT_OPTIONS,
   CONTENT_TYPE_EXTENSIONS,
   UUID_PATTERN,

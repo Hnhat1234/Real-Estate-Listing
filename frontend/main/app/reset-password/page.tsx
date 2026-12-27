@@ -6,6 +6,14 @@ import { Suspense, useState, type FormEvent } from "react";
 import { ApiError } from "@/lib/api";
 import { resetPassword } from "@/lib/auth";
 import { validateNewPassword } from "@/lib/validation";
+import {
+  alertErrorClass,
+  alertSuccessClass,
+  buttonPrimary,
+  hintClass,
+  inputClass,
+  labelClass,
+} from "@/lib/ui";
 
 function ResetPasswordForm() {
   const searchParams = useSearchParams();
@@ -53,28 +61,30 @@ function ResetPasswordForm() {
   }
 
   return (
-    <div className="mx-auto flex max-w-md flex-col gap-6 px-6 py-12">
-      <h1 className="text-2xl font-semibold">Reset password</h1>
+    <div className="mx-auto flex w-full max-w-md flex-col gap-7 px-5 py-12 sm:py-16">
+      <h1 className="font-display text-3xl leading-tight text-ink sm:text-4xl">
+        Reset password
+      </h1>
 
       {done ? (
         <div className="flex flex-col gap-4">
-          <p role="status" className="rounded-md bg-green-50 px-3 py-2 text-sm text-green-700 dark:bg-green-950 dark:text-green-300">
+          <p role="status" className={alertSuccessClass}>
             Password updated. You can now log in with your new password.
           </p>
-          <Link href="/login" className="text-sm hover:underline">
+          <Link href="/login" className="text-sm text-accent underline-offset-4 hover:underline">
             Go to login
           </Link>
         </div>
       ) : (
-        <form onSubmit={handleSubmit} noValidate className="flex flex-col gap-4">
+        <form onSubmit={handleSubmit} noValidate className="flex flex-col gap-5">
           {!token && (
-            <p role="alert" className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700 dark:bg-red-950 dark:text-red-300">
+            <p role="alert" className={alertErrorClass}>
               Reset token is missing from the URL.
             </p>
           )}
 
-          <div className="flex flex-col gap-1">
-            <label htmlFor="newPassword" className="text-sm font-medium">
+          <div className="flex flex-col gap-1.5">
+            <label htmlFor="newPassword" className={labelClass}>
               New password
             </label>
             <input
@@ -85,20 +95,20 @@ function ResetPasswordForm() {
               onChange={(event) => setNewPassword(event.target.value)}
               aria-invalid={Boolean(passwordError)}
               aria-describedby={passwordError ? "newPassword-error" : "newPassword-hint"}
-              className="rounded-md border border-zinc-300 px-3 py-2 text-sm dark:border-zinc-700 dark:bg-zinc-950"
+              className={inputClass}
             />
-            <p id="newPassword-hint" className="text-xs text-zinc-500 dark:text-zinc-400">
+            <p id="newPassword-hint" className={hintClass}>
               At least 12 characters.
             </p>
             {passwordError && (
-              <p id="newPassword-error" className="text-sm text-red-600 dark:text-red-400">
+              <p id="newPassword-error" className="text-sm text-danger">
                 {passwordError}
               </p>
             )}
           </div>
 
-          <div className="flex flex-col gap-1">
-            <label htmlFor="confirmPassword" className="text-sm font-medium">
+          <div className="flex flex-col gap-1.5">
+            <label htmlFor="confirmPassword" className={labelClass}>
               Confirm password
             </label>
             <input
@@ -109,32 +119,28 @@ function ResetPasswordForm() {
               onChange={(event) => setConfirmPassword(event.target.value)}
               aria-invalid={Boolean(confirmError)}
               aria-describedby={confirmError ? "confirmPassword-error" : undefined}
-              className="rounded-md border border-zinc-300 px-3 py-2 text-sm dark:border-zinc-700 dark:bg-zinc-950"
+              className={inputClass}
             />
             {confirmError && (
-              <p id="confirmPassword-error" className="text-sm text-red-600 dark:text-red-400">
+              <p id="confirmPassword-error" className="text-sm text-danger">
                 {confirmError}
               </p>
             )}
           </div>
 
           {formError && (
-            <p role="alert" className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700 dark:bg-red-950 dark:text-red-300">
+            <p role="alert" className={alertErrorClass}>
               {formError}
             </p>
           )}
 
-          <button
-            type="submit"
-            disabled={submitting}
-            className="rounded-md bg-zinc-900 px-4 py-2 text-sm font-medium text-white hover:bg-zinc-700 disabled:opacity-60 dark:bg-white dark:text-black dark:hover:bg-zinc-200"
-          >
+          <button type="submit" disabled={submitting} className={`${buttonPrimary} w-full`}>
             {submitting ? "Updating..." : "Reset password"}
           </button>
         </form>
       )}
 
-      <Link href="/login" className="text-sm hover:underline">
+      <Link href="/login" className="text-sm text-accent underline-offset-4 hover:underline">
         Back to login
       </Link>
     </div>
@@ -143,7 +149,13 @@ function ResetPasswordForm() {
 
 export default function ResetPasswordPage() {
   return (
-    <Suspense fallback={<p className="p-8 text-sm text-zinc-500 dark:text-zinc-400">Loading...</p>}>
+    <Suspense
+      fallback={
+        <p className="p-8 text-sm text-ink-soft" role="status">
+          Loading...
+        </p>
+      }
+    >
       <ResetPasswordForm />
     </Suspense>
   );

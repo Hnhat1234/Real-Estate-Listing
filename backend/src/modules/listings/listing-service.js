@@ -10,15 +10,15 @@ async function createListing(user, data) {
   return withTransaction(async (client) => {
     await client.query(
       `INSERT INTO listings (
-         id, owner_id, title, description, property_type, status,
+         id, owner_id, title, description, property_type, listing_type, status,
          price_amount, currency, bedrooms, bathrooms, area_sqm,
          address_line1, city, state, postal_code, country, location
        )
        VALUES (
-         $1, $2, $3, $4, $5, 'draft',
-         $6, $7, $8, $9, $10,
-         $11, $12, $13, $14, $15,
-         ST_SetSRID(ST_MakePoint($16, $17), 4326)::geography
+         $1, $2, $3, $4, $5, $6, 'draft',
+         $7, $8, $9, $10, $11,
+         $12, $13, $14, $15, $16,
+         ST_SetSRID(ST_MakePoint($17, $18), 4326)::geography
        )`,
       [
         listingId,
@@ -26,6 +26,7 @@ async function createListing(user, data) {
         data.title,
         data.description,
         data.propertyType,
+        data.listingType,
         data.priceAmount,
         data.currency,
         data.bedrooms,
@@ -59,6 +60,7 @@ async function updateListing(user, listingId, data) {
     if (data.title !== undefined) sets.push(`title = ${add(data.title)}`);
     if (data.description !== undefined) sets.push(`description = ${add(data.description)}`);
     if (data.propertyType !== undefined) sets.push(`property_type = ${add(data.propertyType)}`);
+    if (data.listingType !== undefined) sets.push(`listing_type = ${add(data.listingType)}`);
     if (data.priceAmount !== undefined) sets.push(`price_amount = ${add(data.priceAmount)}`);
     if (data.currency !== undefined) sets.push(`currency = ${add(data.currency)}`);
     if (data.bedrooms !== undefined) sets.push(`bedrooms = ${add(data.bedrooms)}`);

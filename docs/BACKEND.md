@@ -17,9 +17,9 @@ The current implementation uses Express and CommonJS, running locally or through
 | Agent | Account authorized to post listings | Use User APIs and create and manage their own listings and images. |
 | Admin | Portal administrator | Use public/account APIs, manage accounts, archive or restore listings across owners, and manage their own listings. Review images, record manual decisions, and request image reprocessing. |
 
-The database stores three role values, `user`, `agent`, and `admin`. Guest represents an unauthenticated visitor. Registration creates a `user`. The account must be promoted to `agent` before it can create listings.
+The database stores three role values, `user`, `agent`, and `admin`. Guest represents an unauthenticated visitor. Registration creates a `pending_registrations` row; email verification promotes it to a verified `user`. The account must be promoted to `agent` before it can create listings.
 
-Protected APIs accept `Authorization: Bearer <accessToken>`. The refresh endpoint accepts a refresh token in the request body so that it can work after the access token expires. Protected requests check account status and token version against the database.
+Protected APIs accept `Authorization: Bearer <accessToken>`. The refresh endpoint accepts a refresh token in the request body so that it can work after the access token expires. Protected requests check account status, email verification, and token version against the database. Accounts must verify their email before login, refresh, or protected APIs; unverified requests return `403 EMAIL_NOT_VERIFIED`. Changing the email through `PATCH /me` clears `email_verified_at`, increments `token_version`, revokes refresh tokens, and sends a new verification email; the user must verify the new address and log in again.
 
 Owner APIs authenticate the caller and check `owner_id`, including for Admin callers. Creating a listing and listing owned properties also require role `agent` or `admin`. Existing listing and image mutation routes check authentication and ownership. Role management must define how demotion affects access to existing listings.
 
@@ -42,8 +42,9 @@ backend/
 │   ├── db/
 │   │   └── migrate.js        # Migration loader, runner, status, advisory lock, CLI
 │   ├── lib/
-│   │   ├── config.js         # Environment parsing (db, jwt, password, login, media, rekognition)
+│   │   ├── config.js         # Environment parsing (db, jwt, password, login, media, email, rekognition)
 │   │   ├── db.js             # Lazy pg Pool (max 1) connecting directly to RDS, withTransaction, closePool
+│   │   ├── email-jobs.js     # Email job rows, verification/reset templates, async dispatch, job completion
 │   │   ├── errors.js         # AppError + validation/invalid-credentials/forbidden/not-found/conflict helpers
 │   │   ├── image-jobs.js     # Versioned asynchronous worker delivery
 │   │   ├── image-processing.js # AWS analysis outside transactions; guarded result persistence
@@ -64,8 +65,8 @@ backend/
 │       │   ├── images-service.js # Image review, decisions, and reprocessing
 │       │   └── validation.js # User IDs, filters, cursor, and mutation payloads
 │       ├── auth/
-│       │   └── routes.js     # /auth/register, login, refresh, logout, forgot-password,
-│       │                     # reset-password, verify-email, and GET /me
+│       │   └── routes.js     # /auth/register, login, refresh, logout, reset-password,
+│       │                     # verify-email, and GET /me
 │       ├── locations/
 │       │   ├── routes.js     # Public location autocomplete
 │       │   ├── service.js    # Lookup search, ranking, and coordinate projection
@@ -82,6 +83,7 @@ backend/
 └── test/
     ├── admin-users.test.js      # Admin account/listing validation and PostgreSQL integration tests
     ├── auth-utils.test.js       # password, JWT, and token helper tests
+    ├── email-jobs.test.js       # email templates, async sender dispatch, and job completion validation
     ├── health.test.js           # Lambda handler health tests (direct and stage-prefixed paths)
     ├── http-errors.test.js      # Oversized and malformed JSON errors
     ├── image-jobs.test.js       # Worker delivery and configuration errors
@@ -96,7 +98,7 @@ Notes:
 
 - Admin account, listing, and image administration and location suggestions are implemented. Curated location data still needs to be imported.
 - Auth routes contain handlers directly. Listing services separate listing management, search, and images; shared lookups and serializers avoid duplicate SQL projections and response mapping. Existing callers use `service.js` as the public entry point.
-- `lambda.js` is the private API Lambda entry (auth, listing/search/admin APIs, and database work). `public_lambda/handler.js` handles the image upload/object and processing routes plus S3 events, and is the only function that interacts with S3 and Rekognition. `migrate.js` is the migration Lambda entry.
+- `lambda.js` is the private API Lambda entry (auth, listing/search/admin APIs, and database work), including the `email.prepare` and `email.complete` IAM operations. `public_lambda/handler.js` handles the image upload/object and processing routes, `POST /emails/send`, S3 events, and `email.send` jobs; it is the only function that interacts with S3, Rekognition, and Gmail SMTP. `migrate.js` is the migration Lambda entry.
 - The database connection is a module-scoped `pg.Pool` (max 1) connecting directly to the private RDS PostgreSQL/PostGIS endpoint using env credentials; no RDS Proxy is used.
 
 ## Guest — Public APIs
@@ -107,11 +109,11 @@ Authenticated roles can also use these public APIs.
 | --- | --- | --- | --- |
 | `GET /listings` | Browse and search by `q`, `lat/lng/radiusKm` or `bbox`, price with `currency`, area, property type, sort, and pagination. | `200` listing summaries and `nextCursor` | ☑ Implemented · FE_09/10 |
 | `GET /listings/{id}` | View listing information, images, and labels. | `200`, or `404` for an inaccessible listing | ☑ Implemented · FE_11 |
-| `POST /auth/register` | Register with `email`, `password`, and `displayName`. | `201` account and tokens | ☑ Implemented · FE_01 |
+| `POST /auth/register` | Register with `email`, `password`, and `displayName`. | `202` message; pending registration created | ☑ Implemented · FE_01 |
 | `POST /auth/login` | Log in with `email` and `password`. | `200` account and tokens | ☑ Implemented · FE_02 |
-| `POST /auth/forgot-password` | Request a password reset using `email`. | `202` generic message | ☑ API and tokens implemented, email delivery pending · FE_05 |
 | `POST /auth/reset-password` | Reset the password with `token` and `newPassword`. | `204` | ☑ Implemented · FE_06 |
-| `POST /auth/verify-email` | Verify the account using an email verification `token`. | `204` | ☑ API implemented, email delivery and dedicated verification page pending · FE_07 |
+| `POST /auth/verify-email` | Verify the account using an email verification `token`. | `204` | ☑ Implemented · FE_07 |
+| `POST /emails/send` | Trigger a verification or password-reset email using `email` and `purpose` (public worker route). | `202` generic message | ☑ Implemented · FE_01/05/07 |
 | `GET /locations/suggest` | Find locations by `q`, bounded by `limit`. | `200` locations and coordinates | ☑ Implemented · FE_12 |
 
 Location suggestions use the existing `locations` table and return `{ data: [{ city, state, country, lat, lng }] }`. The limit accepts 1-20, defaults to 10, and returns at most that many results. The repository does not include a location dataset or import script yet; an empty table returns an empty list. Coordinates selected on a map can also be used for radius search.
@@ -123,17 +125,18 @@ Location suggestions use the existing `locations` table and return `{ data: [{ c
 - **Feature_id:** FE_01
 - **Name:** Account registration
 - **Role:** Guest
-- **Depend on:** None (creates the account in `users`; issues email-verification token)
+- **Depend on:** None (creates the pending registration and email-verification token; promotion to `users` happens in FE_07)
 - **Flow:**
   1. Guest opens `/register` and submits `email`, `password`, and `displayName`.
   2. Client validates the fields and calls `POST /auth/register`.
-  3. Server normalizes email, checks password rules (12–128 chars, not equal to email/display name), hashes the password with scrypt, and creates a user with `role = user`, `status = active`, `token_version = 1`.
-  4. Server creates a 24-hour `email_verification` one-time token, creates a refresh-token family, and signs a 15-minute access token.
-  5. Server returns `201` with `{ user, accessToken, refreshToken, tokenType, expiresIn }`; client stores the session and redirects to `/dashboard`.
+  3. Server normalizes email, checks password rules (12–128 chars, not equal to email/display name), hashes the password with scrypt, and creates or replaces a `pending_registrations` row with the password hash, display name, placeholder token hash, and 24-hour expiry. No `users` row is written and no email job is created yet.
+  4. Client calls the public `/emails/send` route with `{ email, purpose: "email_verification" }`; the public worker invokes the backend `email.prepare` operation, which generates the verification token/token hash and `email_jobs` row, then sends `{SITE_URL}/verify-email?token=...` through Gmail SMTP.
+  5. Server returns `202` with `{ message: "Check your email to verify your account." }`; the client shows the verification notice and links to `/login`.
+  6. The account is created in `users` with `email_verified_at` set only when `POST /auth/verify-email` succeeds.
 - **Exception Flow:**
   - Invalid/missing/unknown fields, invalid email, bad password length, or password equal to email/display name → `400 VALIDATION_FAILED` with field details.
-  - Duplicate email → `409 EMAIL_ALREADY_REGISTERED`.
-  - Verification email delivery is not configured yet; in non-production the token is logged for development. Missing SES configuration does not fail registration.
+  - Existing registered account email → `409 EMAIL_ALREADY_REGISTERED`. A still-pending email is replaced rather than rejected.
+  - Email delivery failure does not fail registration; the client can retry through `POST /emails/send`.
   - Database or token-signing failure → `500 INTERNAL_ERROR`.
 
 ### FE_02 — Login
@@ -147,13 +150,14 @@ Location suggestions use the existing `locations` table and return `{ data: [{ c
 - **Flow:**
   1. Guest opens `/login` and submits email and password.
   2. Client calls `POST /auth/login`; server looks up the user by `lower(email)`.
-  3. Server verifies the password with scrypt and checks account lock/disabled state.
+  3. Server verifies the password with scrypt and checks account lock/disabled/verification state.
   4. Server resets failed-login counters, creates a new refresh-token family/session, and signs an access token.
   5. Server returns `200` with the auth payload; client stores the session and redirects to `returnTo` or `/dashboard`.
 - **Exception Flow:**
   - Unknown email or wrong password → `401 INVALID_CREDENTIALS` (unknown email still runs a dummy scrypt verification so timing does not reveal account existence).
   - Five failed logins within 15 minutes → account is locked for 15 minutes; while locked → `429 ACCOUNT_LOCKED`. The attempt that triggers the lock still returns `401 INVALID_CREDENTIALS`.
   - Disabled account → `403 ACCOUNT_DISABLED` after password verification.
+  - Unverified account → `403 EMAIL_NOT_VERIFIED` after password verification; the login page offers to resend the verification email through `POST /emails/send`.
   - Invalid body fields → `400 VALIDATION_FAILED`.
   - Database failure → `500 INTERNAL_ERROR`.
 
@@ -167,13 +171,12 @@ Location suggestions use the existing `locations` table and return `{ data: [{ c
 - **Depend on:** FE_01 (account existence), `one_time_tokens` table
 - **Flow:**
   1. Guest opens `/forgot-password` and submits email.
-  2. Client calls `POST /auth/forgot-password` with the normalized email.
-  3. If the account exists and has fewer than 3 `password_reset` tokens created in the last hour, server creates a 1-hour single-use reset token (SHA-256 hash stored).
-  4. Server always returns `202` with a generic message; UI shows "If the account exists, a reset link has been sent."
+  2. Client calls the public `/emails/send` route with `{ email, purpose: "password_reset" }`.
+  3. The public worker invokes backend `email.prepare`, which (if the account exists and has fewer than 3 non-failed `password_reset` emails in the last hour) creates a 1-hour single-use reset token (SHA-256 hash stored) and an `email_jobs` row, then sends `{SITE_URL}/reset-password?token=...` through Gmail SMTP.
+  4. The route always returns `202` with a generic message; UI shows "If the account exists, a reset link has been sent."
 - **Exception Flow:**
   - Invalid email/body → `400 VALIDATION_FAILED`.
   - Unknown email or rate limit reached (3 per hour) → no token is created but response is still `202` to prevent account enumeration.
-  - Email delivery is not configured yet; in non-production the reset token is logged for development.
   - Database failure → `500 INTERNAL_ERROR`.
 
 ### FE_06 — Reset password
@@ -198,21 +201,25 @@ Location suggestions use the existing `locations` table and return `{ data: [{ c
 
 ### FE_07 — Verify email
 
-- [x] Backend implemented.
+- [x] Backend and `/verify-email` page implemented.
 
 - **Feature_id:** FE_07
 - **Name:** Email verification
 - **Role:** Guest (with a verification token)
-- **Depend on:** FE_01 (verification token issued at registration), `one_time_tokens`/`users` tables
+- **Depend on:** FE_01 (pending registration and verification token), `pending_registrations`/`one_time_tokens`/`users` tables
 - **Flow:**
-  1. Guest follows the verification link carrying a token and the client calls `POST /auth/verify-email` with `{ token }`.
-  2. Server looks up the matching `email_verification` token by hash.
-  3. If unused and unexpired, server marks the token used and sets `users.email_verified_at` (preserving an existing value).
+  1. Guest follows the verification link (`{SITE_URL}/verify-email?token=...`); the `/verify-email` page calls `POST /auth/verify-email` with `{ token }`.
+  2. Server matches the token hash in `pending_registrations` first, then `one_time_tokens` for existing unverified accounts (such as after an email change).
+  3. For a pending registration, in one transaction the server inserts the `users` row with `email_verified_at = now()`, copies the consumed token into `one_time_tokens` for idempotency, links email jobs to the new user, and deletes the pending row.
   4. Server returns `204`; profile displays `emailVerified: true`.
+  5. After verification, the account can log in and use protected APIs.
+  6. Resend: the client calls `POST /emails/send` with `{ email, purpose: "email_verification" }` and always receives `202`; a pending registration or active unverified account receives a fresh 24-hour token and email job, limited to 3 non-failed verification emails per hour.
 - **Exception Flow:**
   - Missing/invalid token → `400 VALIDATION_FAILED` (`Invalid verification token.`).
   - Expired token → `400 VALIDATION_FAILED` (`Verification token has expired.`).
   - Already-used token → `204` (idempotent).
+  - Another account registers the same email before verification completes → `409 EMAIL_ALREADY_REGISTERED`.
+  - Email delivery failures through the public worker leave the job failed, which does not consume the rate limit.
   - Database failure → `500 INTERNAL_ERROR`.
 
 ### FE_09 — View estate listings
@@ -319,7 +326,7 @@ The initial version can grant posting access through administrator tooling. APIs
   - Unknown token hash → `401 TOKEN_INVALID`; client clears local tokens.
   - Presenting an already-revoked token (reuse or concurrent refresh) → `401 TOKEN_REVOKED`; server revokes the entire token family and client clears local tokens and redirects to login.
   - Expired token → `401 TOKEN_EXPIRED`.
-  - Disabled user → `403 ACCOUNT_DISABLED`.
+  - Disabled user → `403 ACCOUNT_DISABLED`; unverified user → `403 EMAIL_NOT_VERIFIED`.
   - Missing/invalid body → `400 VALIDATION_FAILED`.
   - Network/server failure → client clears tokens in the refresh helper and treats the user as anonymous.
 
@@ -353,12 +360,13 @@ The initial version can grant posting access through administrator tooling. APIs
 - **Flow:**
   1. Authenticated actor opens `/dashboard`; the auth context exposes the signed-in user and refreshes the session if needed.
   2. Client calls `GET /me` with the bearer access token.
-  3. Server validates the token, loads the user, checks account status and `token_version`, and returns `{ id, email, displayName, role, emailVerified, createdAt }`.
+  3. Server validates the token, loads the user, checks account status, email verification, and `token_version`, and returns `{ id, email, displayName, role, emailVerified, createdAt }`.
   4. Dashboard displays the account details and role; listing tools are shown only for `agent`/`admin`. A `user` sees a note to ask an admin for promotion.
 - **Exception Flow:**
   - Missing/invalid token → `401 UNAUTHORIZED` or `401 TOKEN_INVALID`.
   - Expired token → client refreshes once and retries; if refresh fails → redirect to login.
   - Revoked token (`token_version` mismatch) → `401 TOKEN_REVOKED`; client clears session and redirects.
+  - Unverified account → `403 EMAIL_NOT_VERIFIED`; protected routes are unavailable until verification.
   - Disabled account → `403 ACCOUNT_DISABLED`.
   - Database failure → `500 INTERNAL_ERROR`.
 
@@ -375,6 +383,7 @@ Admins can use these APIs for their own listings. Every mutation requires a bear
 | `POST /listings/{id}/publish` | Publish a complete draft with at least one `ready` image. | `200` published listing | ☑ Implemented · FE_16 |
 | `POST /listings/{id}/archive` | Archive a published listing. | `200` archived listing | ☑ Implemented · FE_17 |
 | `POST /listings/{id}/images` | Submit `contentType` and `sizeBytes` to create an image record and request an S3 upload URL. | `201` `imageId`, PUT URL, headers, and expiry | ☑ Implemented · FE_18 |
+| `POST /listings/{id}/images/upload` | Upload image bytes directly in the request body (`image/jpeg` or `image/png`). | `201` `{ imageId, status: "pending" }` | ☑ Implemented · FE_18 |
 | `POST /listings/{id}/images/{imageId}/complete` | Check the S3 object and process a pending upload on demand. | `200` image and status | ☑ Implemented · FE_20 |
 | `PATCH /listings/{id}/images/order` | Submit `{ imageIds }` to reorder listing images. | `200` updated image order | ☑ Implemented · FE_20 |
 | `DELETE /listings/{id}/images/{imageId}` | Delete the image record and S3 object. | `204` | ☑ Implemented · FE_20 |
@@ -491,6 +500,7 @@ The current lifecycle is `draft` → `published` → `archived`. Admin recovery 
   3. The public image Lambda invokes the backend to verify ownership, check the 30-image listing limit, and insert a `pending` `listing_images` row; using its S3 access, it generates a presigned `PUT` URL for key `listings/{listingId}/{imageId}.{ext}`.
   4. The public image Lambda returns `201` with `{ imageId, uploadUrl, method, headers, expiresAt }`.
   5. Client uploads the file directly to S3 using the presigned URL (no bearer header) and begins polling image status.
+- **Direct upload alternative:** the client may instead send the raw image bytes to `POST /listings/{id}/images/upload` with `Content-Type: image/jpeg` or `image/png` and the bearer token. The public image Lambda validates the type and size and forwards the metadata to the backend, which enforces ownership and the 30-image limit, inserts the `pending` row, and has the public Lambda store the bytes at `listings/{listingId}/{imageId}.{ext}`. It returns `201` with `{ imageId, status: "pending" }`; processing then follows the same S3 event or complete flow.
 - **Exception Flow:**
   - Invalid content type, size, or body fields → `400 VALIDATION_FAILED`.
   - Listing already has 30 images → `403 IMAGE_LIMIT_REACHED`.
@@ -652,15 +662,19 @@ System entry points for event triggers and deployment
 
 - Apply migration `0003_image_moderation.sql` before using image processing or the image Admin APIs. It adds generation tokens, review fields, reprocess request time, and an audit table. Existing image rows receive generation UUIDs automatically.
 - Upload validation accepts JPEG and PNG up to 5 MiB. `MAX_IMAGE_BYTES` can lower the limit. Dimensions remain nullable until image dimension extraction is implemented.
-- Route image upload/object routes (`POST /listings/{id}/images`, `complete`, `DELETE` image, and Admin image detail/moderation/reprocess) to the public image Lambda. `public_lambda` is the only function that interacts with S3 and Rekognition; the private backend handles authentication, ownership/Admin checks, and database reads/writes for these routes.
+- Route image upload/object routes (`POST /listings/{id}/images`, `POST /listings/{id}/images/upload`, `complete`, `DELETE` image, and Admin image detail/moderation/reprocess) to the public image Lambda. `public_lambda` is the only function that interacts with S3 and Rekognition; the private backend handles authentication, ownership/Admin checks, and database reads/writes for these routes.
 - Reprocess sends `{ imageId, processingVersion }` with asynchronous invocation. A `202` response confirms delivery acceptance. A delivery failure returns `503 IMAGE_PROCESSOR_UNAVAILABLE` and leaves the pending generation available for retry through the same endpoint. Monitor failed events and retry if automatic delivery is exhausted.
 - Retain source files in a private media bucket to support review. Restrict direct bucket/CDN access to pending/rejected files. Previously issued signed URLs remain usable until expiry, so short URL lifetimes and storage access configuration matter when removing access.
 - Approve/reprocess checks source existence and supported metadata. Legacy rejected images already deleted from S3 need a new upload. Reject records a decision without deleting the source. Owners can still explicitly delete their images.
 - Tests exercise PostgreSQL state/audit transactions, authorization, duplicate and stale jobs, concurrent automatic/manual moderation, and public visibility with mocked S3, Rekognition, and Lambda delivery. Real AWS verification remains pending.
 
+### Account profile updates
+
+`PATCH /me` updates `displayName` and/or `email` for a verified account. Changing `email` sets `email_verified_at` to null, increments `token_version`, revokes all refresh tokens, and queues a verification email to the new address in one transaction; the client clears the session and the user must verify and log in again. `PATCH /me/password` verifies `currentPassword`, updates the hash, increments `token_version`, revokes all refresh tokens, and returns `204`.
+
 ### Email and account completion
 
-Registration, password recovery, password reset, and email verification APIs have token handling. SES email delivery remains to be implemented to complete the user flows. `SES_FROM_EMAIL` currently suppresses development token logging. A resend-verification API can follow once delivery and rate limiting are available.
+The browser triggers email delivery through the public `POST /emails/send` route with `{ email, purpose }`, routed by API Gateway to `public_lambda` so the private backend never has to call the public worker. The public worker invokes the backend `email.prepare` IAM operation, which validates account/pending state, enforces the 3-per-hour non-failed limit, generates the verification or reset token, stores only its SHA-256 hash in `pending_registrations`/`one_time_tokens`, inserts the `email_jobs` row, and returns `{ job: { jobId, to, subject, text, html } }` server-to-server. The public worker sends through Gmail SMTP using `GMAIL_USER` and `GMAIL_APP_PASSWORD` and reports `{ operation: "email.complete", jobId, status, error }` back to the private Lambda to update job state. Email links target `{SITE_URL}/verify-email?token=...` and `{SITE_URL}/reset-password?token=...`. Raw tokens are never stored in `email_jobs` or returned to the browser.
 
 ### Proposed implementation order
 
@@ -713,9 +727,11 @@ Registration, password recovery, password reset, and email verification APIs hav
 | `REKOGNITION_MIN_CONFIDENCE` | `75` |
 | `MODERATION_MIN_CONFIDENCE` | `60` |
 | `MODERATION_BLOCK_THRESHOLD` | `80` |
-| `SES_FROM_EMAIL` | Presence suppresses dev token logging |
+| `SITE_URL` | Public site origin for email links (defaults to `WEB_ORIGIN`) |
+| `GMAIL_USER` | Gmail SMTP sender account (public Lambda) |
+| `GMAIL_APP_PASSWORD` | Gmail SMTP app password (public Lambda) |
 
-The database pool uses its configured `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, and `DB_PASSWORD`. `DB_SSL` controls TLS and enables it automatically for `*.rds.amazonaws.com` hosts. The browser uploads to the private media bucket with a presigned PUT URL generated by `public_lambda`. `public_lambda` is the only function that interacts with S3 and Rekognition, invokes the backend for authentication, authorization, and database work, and handles S3 `ObjectCreated` events under `listings/`.
+The database pool uses its configured `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, and `DB_PASSWORD`. `DB_SSL` controls TLS and enables it automatically for `*.rds.amazonaws.com` hosts. The browser uploads to the private media bucket with a presigned PUT URL generated by `public_lambda`. `public_lambda` is the only function that interacts with S3 and Rekognition, invokes the backend for authentication, authorization, and database work, sends email jobs through Gmail SMTP via `POST /emails/send`, and handles S3 `ObjectCreated` events under `listings/`.
 
 ### Database migrations
 

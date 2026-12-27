@@ -24,15 +24,13 @@ export async function login(input: LoginInput): Promise<AuthResponse> {
   return response;
 }
 
-export async function register(input: RegisterInput): Promise<AuthResponse> {
-  const response = await apiRequest<AuthResponse>("/auth/register", {
+export async function register(input: RegisterInput): Promise<void> {
+  await apiRequest<{ message: string }>("/auth/register", {
     method: "POST",
     body: input,
     auth: false,
     retryOnExpired: false,
   });
-  tokenStore.setSession(response);
-  return response;
 }
 
 export async function restoreSession(): Promise<User | null> {
@@ -74,10 +72,12 @@ export async function logout(): Promise<void> {
   }
 }
 
-export async function forgotPassword(email: string): Promise<void> {
-  await apiRequest<void>("/auth/forgot-password", {
+export type EmailPurpose = "email_verification" | "password_reset";
+
+export async function sendEmail(email: string, purpose: EmailPurpose): Promise<void> {
+  await apiRequest<void>("/emails/send", {
     method: "POST",
-    body: { email },
+    body: { email, purpose },
     auth: false,
     retryOnExpired: false,
   });

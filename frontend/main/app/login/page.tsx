@@ -4,8 +4,17 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";
 import { ApiError } from "@/lib/api";
+import { sendEmail } from "@/lib/auth";
 import { useAuth } from "@/lib/auth-context";
 import { validateLoginName } from "@/lib/validation";
+import {
+  alertErrorClass,
+  alertSuccessClass,
+  buttonGhost,
+  buttonPrimary,
+  inputClass,
+  labelClass,
+} from "@/lib/ui";
 
 interface FieldErrors {
   email?: string;
@@ -19,11 +28,18 @@ export default function LoginPage() {
   const [password, setPassword] = useState("");
   const [errors, setErrors] = useState<FieldErrors>({});
   const [formError, setFormError] = useState<string | null>(null);
+  const [unverifiedEmail, setUnverifiedEmail] = useState<string | null>(null);
+  const [resendMessage, setResendMessage] = useState<string | null>(null);
+  const [resendError, setResendError] = useState<string | null>(null);
+  const [resending, setResending] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setFormError(null);
+    setUnverifiedEmail(null);
+    setResendMessage(null);
+    setResendError(null);
 
     const nextErrors: FieldErrors = {};
     const emailError = validateLoginName(email);
@@ -32,9 +48,10 @@ export default function LoginPage() {
     setErrors(nextErrors);
     if (Object.keys(nextErrors).length > 0) return;
 
+    const normalizedEmail = email.trim().toLowerCase();
     setSubmitting(true);
     try {
-      await login(email.trim().toLowerCase(), password);
+      await login(normalizedEmail, password);
       const params = new URLSearchParams(window.location.search);
       const returnTo = params.get("returnTo");
       const target = returnTo && returnTo.startsWith("/") && !returnTo.startsWith("//")
@@ -49,6 +66,9 @@ export default function LoginPage() {
           setFormError("This account has been disabled.");
         } else if (err.code === "INVALID_CREDENTIALS") {
           setFormError("Invalid email or password.");
+        } else if (err.code === "EMAIL_NOT_VERIFIED") {
+          setFormError("Verify your email address before logging in.");
+          setUnverifiedEmail(normalizedEmail);
         } else {
           setFormError(err.message);
         }
@@ -60,13 +80,28 @@ export default function LoginPage() {
     }
   }
 
-  return (
-    <div className="mx-auto flex max-w-md flex-col gap-6 px-6 py-12">
-      <h1 className="text-2xl font-semibold">Login</h1>
+  async function handleResend() {
+    if (!unverifiedEmail) return;
+    setResendMessage(null);
+    setResendError(null);
+    setResending(true);
+    try {
+      await sendEmail(unverifiedEmail, "email_verification");
+      setResendMessage("If the account exists, a verification email has been sent.");
+    } catch (err) {
+      setResendError(err instanceof ApiError ? err.message : "Something went wrong. Please try again.");
+    } finally {
+      setResending(false);
+    }
+  }
 
-      <form onSubmit={handleSubmit} noValidate className="flex flex-col gap-4">
-        <div className="flex flex-col gap-1">
-          <label htmlFor="email" className="text-sm font-medium">
+  return (
+    <div className="mx-auto flex w-full max-w-md flex-col gap-7 px-5 py-12 sm:py-16">
+      <h1 className="font-display text-3xl leading-tight text-ink sm:text-4xl">Login</h1>
+
+      <form onSubmit={handleSubmit} noValidate className="flex flex-col gap-5">
+        <div className="flex flex-col gap-1.5">
+          <label htmlFor="email" className={labelClass}>
             Email or name
           </label>
           <input
@@ -77,17 +112,17 @@ export default function LoginPage() {
             onChange={(event) => setEmail(event.target.value)}
             aria-invalid={Boolean(errors.email)}
             aria-describedby={errors.email ? "email-error" : undefined}
-            className="rounded-md border border-zinc-300 px-3 py-2 text-sm dark:border-zinc-700 dark:bg-zinc-950"
+            className={inputClass}
           />
           {errors.email && (
-            <p id="email-error" className="text-sm text-red-600 dark:text-red-400">
+            <p id="email-error" className="text-sm text-danger">
               {errors.email}
             </p>
           )}
         </div>
 
-        <div className="flex flex-col gap-1">
-          <label htmlFor="password" className="text-sm font-medium">
+        <div className="flex flex-col gap-1.5">
+          <label htmlFor="password" className={labelClass}>
             Password
           </label>
           <input
@@ -98,35 +133,54 @@ export default function LoginPage() {
             onChange={(event) => setPassword(event.target.value)}
             aria-invalid={Boolean(errors.password)}
             aria-describedby={errors.password ? "password-error" : undefined}
-            className="rounded-md border border-zinc-300 px-3 py-2 text-sm dark:border-zinc-700 dark:bg-zinc-950"
+            className={inputClass}
           />
           {errors.password && (
-            <p id="password-error" className="text-sm text-red-600 dark:text-red-400">
+            <p id="password-error" className="text-sm text-danger">
               {errors.password}
             </p>
           )}
         </div>
 
         {formError && (
-          <p role="alert" className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700 dark:bg-red-950 dark:text-red-300">
+          <p role="alert" className={alertErrorClass}>
             {formError}
           </p>
         )}
 
-        <button
-          type="submit"
-          disabled={submitting}
-          className="rounded-md bg-zinc-900 px-4 py-2 text-sm font-medium text-white hover:bg-zinc-700 disabled:opacity-60 dark:bg-white dark:text-black dark:hover:bg-zinc-200"
-        >
+        {unverifiedEmail && (
+          <div className="flex flex-col gap-3">
+            <button
+              type="button"
+              disabled={resending}
+              onClick={handleResend}
+              className={`${buttonGhost} w-full`}
+            >
+              {resending ? "Sending..." : "Resend verification email"}
+            </button>
+            {resendMessage && (
+              <p role="status" className={alertSuccessClass}>
+                {resendMessage}
+              </p>
+            )}
+            {resendError && (
+              <p role="alert" className={alertErrorClass}>
+                {resendError}
+              </p>
+            )}
+          </div>
+        )}
+
+        <button type="submit" disabled={submitting} className={`${buttonPrimary} w-full`}>
           {submitting ? "Logging in..." : "Login"}
         </button>
       </form>
 
-      <div className="flex items-center justify-between text-sm">
-        <Link href="/forgot-password" className="hover:underline">
+      <div className="flex flex-wrap items-center justify-between gap-3 text-sm text-ink-soft">
+        <Link href="/forgot-password" className="text-accent underline-offset-4 hover:underline">
           Forgot password?
         </Link>
-        <Link href="/register" className="hover:underline">
+        <Link href="/register" className="text-accent underline-offset-4 hover:underline">
           Create an account
         </Link>
       </div>

@@ -40,34 +40,37 @@ Access token claims:
 - `sub` is the `users.id`; `sid` identifies the session/family; `ver` is `users.token_version`.
 - Refresh tokens are rotated on every use. Reusing a already-rotated token revokes the whole family and returns `401 TOKEN_REVOKED`.
 - `POST /auth/logout` revokes the presented refresh token. `POST /auth/reset-password` bumps `token_version` and revokes all sessions for the user.
+- Accounts must verify their email before logging in, refreshing a session, or calling protected routes. Unverified login/refresh and protected requests return `403 EMAIL_NOT_VERIFIED`. Changing the email through `PATCH /me` clears `email_verified_at`, bumps `token_version`, revokes refresh tokens, and the client requests a new verification email through `POST /emails/send`.
 - Passwords are hashed with scrypt; a login failure does not reveal whether the email exists.
 - Five failed logins within 15 minutes lock the account for 15 minutes (`429 ACCOUNT_LOCKED`).
 
 ## Compute routing
 
-API Gateway routes image upload/object and processing endpoints to the public image Lambda outside the VPC:
+API Gateway routes image upload/object, processing, and email-delivery endpoints to the public worker Lambda outside the VPC:
 
 - `POST /listings/{id}/images`
+- `POST /listings/{id}/images/upload`
 - `POST /listings/{id}/images/{imageId}/complete`
 - `DELETE /listings/{id}/images/{imageId}`
 - `GET /admin/images/{imageId}`
 - `PATCH /admin/images/{imageId}/moderation`
 - `POST /admin/images/{imageId}/reprocess`
+- `POST /emails/send`
 
-All other routes use the private backend Lambda inside the VPC. The public image Lambda is the only function that interacts with S3 and Rekognition: it creates presigned upload URLs, checks/reads/deletes media objects, and calls Rekognition. It invokes the private backend through IAM to authenticate/authorize callers and to read or write the database. The backend performs only database work for these routes; it needs no S3 or Rekognition permissions and no S3 Gateway Endpoint or NAT.
+All other routes use the private backend Lambda inside the VPC. The public worker Lambda is the only function that interacts with S3, Rekognition, and Gmail SMTP: it creates presigned upload URLs, stores bytes from direct uploads, checks/reads/deletes media objects, calls Rekognition, and sends email jobs. It invokes the private backend through IAM to authenticate/authorize callers and to read or write the database. The backend performs only database work for these routes; it needs no S3, Rekognition, or Gmail permissions and no S3 Gateway Endpoint or NAT.
 
 ## Endpoints
 
 | Method | Path | Auth | Purpose |
 | --- | --- | --- | --- |
 | `GET` | `/health` | none | Liveness probe |
-| `POST` | `/auth/register` | none | Create an account and start a session |
+| `POST` | `/auth/register` | none | Create a pending registration |
 | `POST` | `/auth/login` | none | Exchange email + password for tokens |
 | `POST` | `/auth/refresh` | none | Rotate a refresh token and issue a new access token |
 | `POST` | `/auth/logout` | bearer | Revoke the current refresh token |
-| `POST` | `/auth/forgot-password` | none | Request a password-reset token |
 | `POST` | `/auth/reset-password` | none | Set a new password with a reset token |
 | `POST` | `/auth/verify-email` | none | Confirm an email address with a token |
+| `POST` | `/emails/send` | none | Trigger a verification or password-reset email |
 | `GET` | `/listings` | none | Search published listings |
 | `GET` | `/listings/{id}` | none | Listing detail with images + labels |
 | `GET` | `/locations/suggest` | none | Location autocomplete |
@@ -77,6 +80,7 @@ All other routes use the private backend Lambda inside the VPC. The public image
 | `POST` | `/listings/{id}/publish` | owner | Transition `draft` → `published` |
 | `POST` | `/listings/{id}/archive` | owner | Transition `published` → `archived` |
 | `POST` | `/listings/{id}/images` | owner | Get a presigned upload URL |
+| `POST` | `/listings/{id}/images/upload` | owner | Upload image bytes directly (same 30-image / 5 MiB / JPEG-PNG rules) |
 | `POST` | `/listings/{id}/images/{imageId}/complete` | owner | Mark upload finished (fallback if the S3 event lags) |
 | `DELETE` | `/listings/{id}/images/{imageId}` | owner | Remove an image |
 | `PATCH` | `/listings/{id}/images/order` | owner | Reorder images |
@@ -168,10 +172,10 @@ Every non-2xx response:
 | --- | --- | --- |
 | 400 | `VALIDATION_FAILED`, `INVALID_RESET_TOKEN` | Invalid body/query or a consumed/expired reset token |
 | 401 | `UNAUTHORIZED`, `INVALID_CREDENTIALS`, `TOKEN_EXPIRED`, `TOKEN_INVALID`, `TOKEN_REVOKED` | Missing/invalid credentials or token |
-| 403 | `FORBIDDEN`, `NOT_OWNER`, `IMAGE_LIMIT_REACHED`, `ACCOUNT_DISABLED` | Authenticated but not allowed |
+| 403 | `FORBIDDEN`, `NOT_OWNER`, `IMAGE_LIMIT_REACHED`, `ACCOUNT_DISABLED`, `EMAIL_NOT_VERIFIED` | Authenticated but not allowed |
 | 404 | `LISTING_NOT_FOUND`, `IMAGE_NOT_FOUND` | Resource does not exist or is not visible |
 | 409 | `INVALID_STATE_TRANSITION`, `ALREADY_PUBLISHED`, `EMAIL_ALREADY_REGISTERED` | Conflict with current state |
-| 413 | `PAYLOAD_TOO_LARGE` | API JSON request body exceeds 1 MiB; S3 upload failures are separate |
+| 413 | `PAYLOAD_TOO_LARGE` | JSON request body exceeds 1 MiB or raw image upload exceeds the image limit; S3 upload failures are separate |
 | 429 | `RATE_LIMITED`, `ACCOUNT_LOCKED` | Throttled or temporarily locked after failed logins |
 | 500 | `INTERNAL_ERROR` | Unhandled; `requestId` correlates with logs |
 
@@ -206,11 +210,12 @@ All auth endpoints return the standard error envelope on failure. Auth responses
 }
 ```
 
-- Email is normalized to lowercase and must be unique (`409 EMAIL_ALREADY_REGISTERED`).
+- Email is normalized to lowercase and must be unique among verified accounts (`409 EMAIL_ALREADY_REGISTERED`).
 - Password: 12–128 characters; rejected if it equals the email or display name.
-- Creates a `user` with `role: "user"`. Promote to `agent` via the admin API or a seed script.
-- Sends a verification email (24-hour token) when SES is configured. Verification is not required to log in in the MVP; `emailVerified` is informational.
-- Returns `201` with the auth response.
+- Creates or replaces a `pending_registrations` row (email, password hash, display name, placeholder token hash, 24-hour expiry); no `users` row is created yet. Retrying registration for an email that is still pending replaces the pending credentials instead of returning `409`.
+- The client then calls `POST /emails/send` with `purpose: "email_verification"`, which generates the verification token and sends `{SITE_URL}/verify-email?token=...` through the public worker Lambda.
+- Does not create a session or account. The account exists only after `POST /auth/verify-email` succeeds.
+- Returns `202` with `{ "message": "Check your email to verify your account." }`.
 
 ### `POST /auth/login`
 
@@ -222,6 +227,7 @@ All auth endpoints return the standard error envelope on failure. Auth responses
 - Unknown email and wrong password both return `401 INVALID_CREDENTIALS` after the same scrypt work.
 - A new refresh-token family (`sid`) is created per login.
 - `403 ACCOUNT_DISABLED` when `users.status = 'disabled'`.
+- `403 EMAIL_NOT_VERIFIED` for an existing unverified account (for example after an email change); pending registrations have no `users` row and return `401 INVALID_CREDENTIALS`.
 - `429 ACCOUNT_LOCKED` while `locked_until` is in the future.
 
 ### `POST /auth/refresh`
@@ -233,6 +239,7 @@ All auth endpoints return the standard error envelope on failure. Auth responses
 - Returns `200` with a new access token and a new refresh token; the presented token is revoked in the same transaction.
 - If the presented token is already revoked, revoke every token in its family and return `401 TOKEN_REVOKED`.
 - `401 TOKEN_EXPIRED` when past `expires_at`; `401 TOKEN_INVALID` when the hash is unknown.
+- `403 ACCOUNT_DISABLED` or `403 EMAIL_NOT_VERIFIED` when the account is disabled or unverified.
 
 ### `POST /auth/logout`
 
@@ -243,20 +250,6 @@ Requires a valid access token. Body:
 ```
 
 Revokes that refresh token (and marks the session ended). Returns `204` even if the token was already revoked, so retries are safe.
-
-### `POST /auth/forgot-password`
-
-```json
-{ "email": "agent@example.com" }
-```
-
-Always returns `202` with a generic message, whether or not the email exists, to prevent account enumeration:
-
-```json
-{ "message": "If the account exists, a reset link has been sent." }
-```
-
-Generates a single-use token (1-hour expiry, SHA-256 hashed at rest) and emails it as `{SITE_URL}/reset-password?token=...`. Rate limit: 3 requests per email per hour.
 
 ### `POST /auth/reset-password`
 
@@ -273,7 +266,28 @@ Generates a single-use token (1-hour expiry, SHA-256 hashed at rest) and emails 
 { "token": "v3rify..." }
 ```
 
-Sets `email_verified_at`, consumes the token, returns `204`. Re-verifying an already-used token returns `204` (idempotent).
+Creates the `users` row with `email_verified_at = now()` from the matching `pending_registrations` row, deletes the pending row, copies the consumed token into `one_time_tokens` for idempotent re-verification, and links the pending email jobs to the new user. Returns `204`. Existing unverified accounts (such as after an email change) verify against a `one_time_tokens` row instead. Re-verifying an already-used token returns `204` (idempotent). The verification email links to `{SITE_URL}/verify-email?token=...`.
+
+### `POST /emails/send`
+
+Routed to the public worker Lambda. Body:
+
+```json
+{ "email": "agent@example.com", "purpose": "email_verification" }
+```
+
+`purpose` is `email_verification` or `password_reset`. The public Lambda invokes the private backend's `email.prepare` IAM operation, which validates the account or pending registration, enforces the rate limit, generates a single-use token (SHA-256 hashed at rest), stores an `email_jobs` row, and returns the message content server-to-server. The public Lambda sends it through Gmail SMTP and reports completion through the `email.complete` IAM operation.
+
+- Pending registrations receive a 24-hour verification token at `{SITE_URL}/verify-email?token=...`, replacing the previous token.
+- Existing unverified accounts receive a fresh 24-hour verification token at the same link.
+- Existing accounts receive a 1-hour password-reset token at `{SITE_URL}/reset-password?token=...`.
+- Disabled accounts, already-verified accounts for verification, and unknown emails are skipped.
+- Rate limit is 3 non-failed emails per hour per account or pending registration; failed deliveries do not count.
+- Always returns `202` with a generic message, whether or not the email exists or is rate-limited, to prevent account enumeration:
+
+```json
+{ "message": "If the account exists, an email has been sent." }
+```
 
 ## `GET /listings`
 
@@ -370,6 +384,20 @@ Partial update; only fields present are changed. `status` cannot be set directly
 
 ## Image upload flow
 
+There are two upload paths. Both enforce the same limits: 30 images per listing, 5 MiB per image, `image/jpeg|png`; exceeding them returns `403 IMAGE_LIMIT_REACHED` or `400 VALIDATION_FAILED`.
+
+### Direct upload
+
+`POST /listings/{id}/images/upload` (routed to the public image Lambda) accepts the raw image bytes as the request body with `Content-Type: image/jpeg` or `image/png` and the bearer token. Typically the client `POST`s the file directly to the API; no presigned URL round-trip is needed.
+
+- The public image Lambda validates the content type and that the body is 1 byte to the configured maximum (5 MiB by default), forwards `x-upload-content-type` and `x-upload-size-bytes` to the private backend with no body, and the backend validates the same metadata via `validateImageUpload`.
+- The backend verifies ownership and the image limit, inserts a `pending` `listing_images` row, and stores the bytes to `listings/{listingId}/{imageId}.{ext}` (the public image Lambda performs the S3 `PutObject`).
+- Returns `201` with `{ "imageId": "0192f3a4-5b6c-7d8e-9f01-23456789abce", "status": "pending" }`. The image starts `pending`; process it via the S3 event or `POST .../images/{imageId}/complete`.
+
+Errors: `400 VALIDATION_FAILED` for unsupported type/oversized payload, `401`, `403 NOT_OWNER`, `403 IMAGE_LIMIT_REACHED`, `404 LISTING_NOT_FOUND`, and `413 PAYLOAD_TOO_LARGE` when the raw body exceeds the limit.
+
+### Presigned upload
+
 1. `POST /listings/{id}/images` (routed to the public image Lambda)
 
 ```json
@@ -391,8 +419,6 @@ The public image Lambda invokes the private backend to authenticate the caller, 
 2. Browser `PUT`s the file to `uploadUrl` with the returned headers. No auth header (the signature is the auth).
 3. The S3 `ObjectCreated` event triggers the public image Lambda. It asks the private backend for pending work, reads the object, calls Rekognition, and invokes the private backend to persist labels and status. The image moves from `pending` to `ready` or `rejected`.
 4. If the S3 event has not arrived within 60 seconds, the client calls `POST .../images/{imageId}/complete`, also routed to the public image Lambda. It invokes the private backend for ownership and state checks, checks S3 `HeadObject`, runs Rekognition, and has the backend persist the result synchronously.
-
-Limits: 30 images per listing, 5 MiB per image, `image/jpeg|png`. Exceeding limits returns `403 IMAGE_LIMIT_REACHED` or `400 VALIDATION_FAILED`.
 
 ## `GET /locations/suggest`
 
@@ -422,6 +448,10 @@ The implementation reads the existing `locations` table. A curated dataset and i
 }
 ```
 
+### Account profile updates
+
+`PATCH /me` (bearer, verified account) accepts `displayName` and/or `email` with no unknown fields. Changing `email` clears `email_verified_at`, increments `token_version`, revokes all refresh tokens, and queues a verification email to the new address; the user must verify the new address and log in again. `PATCH /me/password` accepts `currentPassword` and `newPassword`, verifies the current password, bumps `token_version`, and revokes all refresh tokens. Both return the updated profile or `204` respectively.
+
 ## API Gateway integration
 
 Every route uses a Lambda proxy integration (`AWS_PROXY`, payload format `2.0`). API Gateway performs no request validation, mapping templates, or response models; the handler validates input and serializes output. The integration blocks are therefore shared, and only the method request, route target, and success status differ per route.
@@ -437,9 +467,9 @@ Every route uses a Lambda proxy integration (`AWS_PROXY`, payload format `2.0`).
 | `POST` | `/auth/login` | none | — | — | `{ email, password }` |
 | `POST` | `/auth/refresh` | none | — | — | `{ refreshToken }` |
 | `POST` | `/auth/logout` | bearer | — | — | `{ refreshToken }` |
-| `POST` | `/auth/forgot-password` | none | — | — | `{ email }` |
 | `POST` | `/auth/reset-password` | none | — | — | `{ token, newPassword }` |
 | `POST` | `/auth/verify-email` | none | — | — | `{ token }` |
+| `POST` | `/emails/send` | none | — | — | `{ email, purpose }` |
 | `GET` | `/listings` | none | — | filters, `sort`, `cursor`, `limit` | — |
 | `GET` | `/listings/{id}` | none | `id` | — | — |
 | `GET` | `/locations/suggest` | none | — | `q`, `limit` | — |
@@ -449,13 +479,14 @@ Every route uses a Lambda proxy integration (`AWS_PROXY`, payload format `2.0`).
 | `POST` | `/listings/{id}/publish` | owner | `id` | — | — |
 | `POST` | `/listings/{id}/archive` | owner | `id` | — | — |
 | `POST` | `/listings/{id}/images` | owner | `id` | — | `{ contentType, sizeBytes }` |
+| `POST` | `/listings/{id}/images/upload` | owner | `id` | — | raw image bytes (`Content-Type: image/jpeg` or `image/png`) |
 | `POST` | `/listings/{id}/images/{imageId}/complete` | owner | `id`, `imageId` | — | — |
 | `DELETE` | `/listings/{id}/images/{imageId}` | owner | `id`, `imageId` | — | — |
 | `PATCH` | `/listings/{id}/images/order` | owner | `id` | — | `{ imageIds }` |
 | `GET` | `/me` | bearer | — | — | — |
 | `GET` | `/me/listings` | agent | — | `cursor`, `limit` | — |
 
-Protected routes add a `REQUEST` Lambda authorizer with `identitySource: ["$request.header.Authorization"]`. It receives the same path, query, and headers as the integration request, and returns `{ "isAuthorized": true, "context": { "userId", "role", "sid", "ver" } }` or `{ "isAuthorized": false }`. A denial returns `401` and the handler is not invoked. The routes listed under [Compute routing](#compute-routing) use the public image Lambda integration; all other routes use the private backend Lambda. For its protected routes, the public image Lambda invokes the private backend to check the active account, ownership, or Admin access and to read or write the database.
+Protected routes add a `REQUEST` Lambda authorizer with `identitySource: ["$request.header.Authorization"]`. It receives the same path, query, and headers as the integration request, and returns `{ "isAuthorized": true, "context": { "userId", "role", "sid", "ver" } }` or `{ "isAuthorized": false }`. A denial returns `401` and the handler is not invoked. The routes listed under [Compute routing](#compute-routing) use the public worker Lambda integration; all other routes use the private backend Lambda. The public worker Lambda invokes the private backend through IAM to check the active account, ownership, or Admin access, to read or write the database, and to prepare/complete email jobs.
 
 ### Integration request
 
@@ -511,13 +542,13 @@ The handler returns a proxy response; there are no mapping templates:
 | Method | Path | Success | Errors |
 | --- | --- | --- | --- |
 | `GET` | `/health` | `200` | — |
-| `POST` | `/auth/register` | `201` | `400`, `409` |
+| `POST` | `/auth/register` | `202` | `400`, `409` |
 | `POST` | `/auth/login` | `200` | `400`, `401`, `403` |
-| `POST` | `/auth/refresh` | `200` | `400`, `401` |
+| `POST` | `/auth/refresh` | `200` | `400`, `401`, `403` |
 | `POST` | `/auth/logout` | `204` | `401` |
-| `POST` | `/auth/forgot-password` | `202` | `400` |
 | `POST` | `/auth/reset-password` | `204` | `400` |
 | `POST` | `/auth/verify-email` | `204` | `400` |
+| `POST` | `/emails/send` | `202` | `400` |
 | `GET` | `/listings` | `200` | `400` |
 | `GET` | `/listings/{id}` | `200` | `404` |
 | `GET` | `/locations/suggest` | `200` | `400` |
@@ -527,6 +558,7 @@ The handler returns a proxy response; there are no mapping templates:
 | `POST` | `/listings/{id}/publish` | `200` | `401`, `403`, `404`, `409` |
 | `POST` | `/listings/{id}/archive` | `200` | `401`, `403`, `404`, `409` |
 | `POST` | `/listings/{id}/images` | `201` | `400`, `401`, `403`, `404` |
+| `POST` | `/listings/{id}/images/upload` | `201` | `400`, `401`, `403`, `404`, `413` |
 | `POST` | `/listings/{id}/images/{imageId}/complete` | `200` | `401`, `403`, `404` |
 | `DELETE` | `/listings/{id}/images/{imageId}` | `204` | `401`, `403`, `404` |
 | `PATCH` | `/listings/{id}/images/order` | `200` | `400`, `401`, `403`, `404` |
@@ -545,13 +577,15 @@ JSON Schema draft-04 (the format used by API Gateway REST API models), one self-
 | `POST /auth/login` | `LoginRequest` |
 | `POST /auth/refresh` | `RefreshRequest` |
 | `POST /auth/logout` | `LogoutRequest` |
-| `POST /auth/forgot-password` | `ForgotPasswordRequest` |
 | `POST /auth/reset-password` | `ResetPasswordRequest` |
 | `POST /auth/verify-email` | `VerifyEmailRequest` |
+| `POST /emails/send` | `EmailSendRequest` |
 | `POST /listings` | `CreateListingRequest` |
 | `PATCH /listings/{id}` | `UpdateListingRequest` |
 | `POST /listings/{id}/images` | `CreateImageUploadRequest` |
 | `PATCH /listings/{id}/images/order` | `ReorderImagesRequest` |
+
+`POST /listings/{id}/images/upload` has no JSON model; its request body is the raw image bytes.
 
 ### RegisterRequest
 
@@ -616,17 +650,18 @@ JSON Schema draft-04 (the format used by API Gateway REST API models), one self-
 }
 ```
 
-### ForgotPasswordRequest
+### EmailSendRequest
 
 ```json
 {
   "$schema": "http://json-schema.org/draft-04/schema#",
-  "title": "ForgotPasswordRequest",
+  "title": "EmailSendRequest",
   "type": "object",
   "additionalProperties": false,
-  "required": ["email"],
+  "required": ["email", "purpose"],
   "properties": {
-    "email": { "type": "string", "format": "email", "maxLength": 254 }
+    "email": { "type": "string", "format": "email", "maxLength": 254 },
+    "purpose": { "type": "string", "enum": ["email_verification", "password_reset"] }
   }
 }
 ```

@@ -83,28 +83,13 @@ async function createSession(db, user) {
   };
 }
 
-async function createOneTimeToken(db, userId, purpose, ttlMs) {
+function newVerificationToken(ttlMs) {
   const token = randomToken();
-  const expiresAt = new Date(Date.now() + ttlMs);
-  await db.query(
-    `INSERT INTO one_time_tokens (id, user_id, purpose, token_hash, expires_at)
-     VALUES ($1, $2, $3, $4, $5)`,
-    [uuidv7(), userId, purpose, sha256Hex(token), expiresAt],
-  );
-  return token;
-}
-
-function logDevToken(req, purpose, token, extra = {}) {
-  if (getConfig().nodeEnv === 'production' || process.env.SES_FROM_EMAIL) return;
-  console.log(
-    JSON.stringify({
-      level: 'info',
-      requestId: req.id,
-      purpose,
-      token,
-      ...extra,
-    }),
-  );
+  return {
+    token,
+    tokenHash: sha256Hex(token),
+    expiresAt: new Date(Date.now() + ttlMs),
+  };
 }
 
 router.post('/auth/register', async (req, res) => {
@@ -123,34 +108,36 @@ router.post('/auth/register', async (req, res) => {
 
   const passwordHash = await hashPassword(password);
 
-  let user;
   try {
-    const result = await withTransaction(async (client) => {
-      const { rows } = await client.query(
-        `INSERT INTO users (id, email, password_hash, display_name)
-         VALUES ($1, $2, $3, $4)
-         RETURNING ${USER_RETURNING}`,
-        [uuidv7(), email, passwordHash, displayName],
+    await withTransaction(async (client) => {
+      const existing = await client.query(
+        'SELECT id FROM users WHERE lower(email) = $1',
+        [email],
       );
-      const inserted = rows[0];
-      const verificationToken = await createOneTimeToken(
-        client,
-        inserted.id,
-        'email_verification',
-        24 * 60 * 60 * 1000,
+      if (existing.rows[0]) {
+        throw new AppError('EMAIL_ALREADY_REGISTERED', 409, 'Email is already registered.');
+      }
+      const { tokenHash, expiresAt } = newVerificationToken(24 * 60 * 60 * 1000);
+      await client.query(
+        `INSERT INTO pending_registrations
+           (id, email, password_hash, display_name, token_hash, expires_at)
+         VALUES ($1, $2, $3, $4, $5, $6)
+         ON CONFLICT (email) DO UPDATE SET
+           password_hash = EXCLUDED.password_hash,
+           display_name = EXCLUDED.display_name,
+           token_hash = EXCLUDED.token_hash,
+           expires_at = EXCLUDED.expires_at,
+           updated_at = now()`,
+        [uuidv7(), email, passwordHash, displayName, tokenHash, expiresAt],
       );
-      const auth = await createSession(client, { ...inserted, token_version: inserted.token_version });
-      return { user: inserted, auth, verificationToken };
     });
-    user = result.user;
-    logDevToken(req, 'email_verification', result.verificationToken, { userId: user.id });
-    res.status(201).json(result.auth);
   } catch (err) {
     if (err && err.code === '23505') {
       throw new AppError('EMAIL_ALREADY_REGISTERED', 409, 'Email is already registered.');
     }
     throw err;
   }
+  res.status(202).json({ message: 'Check your email to verify your account.' });
 });
 
 router.post('/auth/login', async (req, res) => {
@@ -207,6 +194,10 @@ router.post('/auth/login', async (req, res) => {
     [user.id],
   );
 
+  if (!user.email_verified_at) {
+    throw new AppError('EMAIL_NOT_VERIFIED', 403, 'Email address has not been verified.');
+  }
+
   const auth = await withTransaction((client) => createSession(client, user));
   res.json(auth);
 });
@@ -250,6 +241,10 @@ router.post('/auth/refresh', async (req, res) => {
 
     if (row.status === 'disabled') {
       return { error: 'ACCOUNT_DISABLED' };
+    }
+
+    if (!row.email_verified_at) {
+      return { error: 'EMAIL_NOT_VERIFIED' };
     }
 
     const newToken = randomToken();
@@ -299,6 +294,9 @@ router.post('/auth/refresh', async (req, res) => {
   if (outcome.error === 'ACCOUNT_DISABLED') {
     throw new AppError('ACCOUNT_DISABLED', 403, 'Account is disabled.');
   }
+  if (outcome.error === 'EMAIL_NOT_VERIFIED') {
+    throw new AppError('EMAIL_NOT_VERIFIED', 403, 'Email address has not been verified.');
+  }
   res.json(outcome.auth);
 });
 
@@ -316,38 +314,6 @@ router.post('/auth/logout', requireAuth, async (req, res) => {
   );
 
   res.status(204).end();
-});
-
-router.post('/auth/forgot-password', async (req, res) => {
-  assertObject(req.body);
-  rejectUnknownFields(req.body, ['email']);
-  const email = validateEmail(req.body.email);
-
-  const { rows } = await getPool().query(
-    `SELECT id FROM users WHERE lower(email) = $1`,
-    [email],
-  );
-  const user = rows[0];
-
-  if (user) {
-    const countResult = await getPool().query(
-      `SELECT count(*)::int AS count FROM one_time_tokens
-       WHERE user_id = $1 AND purpose = 'password_reset'
-         AND created_at > now() - interval '1 hour'`,
-      [user.id],
-    );
-    if (countResult.rows[0].count < 3) {
-      const token = await createOneTimeToken(
-        getPool(),
-        user.id,
-        'password_reset',
-        60 * 60 * 1000,
-      );
-      logDevToken(req, 'password_reset', token, { userId: user.id });
-    }
-  }
-
-  res.status(202).json({ message: 'If the account exists, a reset link has been sent.' });
 });
 
 router.post('/auth/reset-password', async (req, res) => {
@@ -399,10 +365,61 @@ router.post('/auth/verify-email', async (req, res) => {
     throw validationError('token must be a non-empty string.', { field: 'token' });
   }
 
+  const tokenHash = sha256Hex(req.body.token);
+  const pendingLookup = await getPool().query(
+    `SELECT id, expires_at FROM pending_registrations WHERE token_hash = $1`,
+    [tokenHash],
+  );
+  const pending = pendingLookup.rows[0];
+  if (pending) {
+    if (new Date(pending.expires_at).getTime() <= Date.now()) {
+      throw validationError('Verification token has expired.');
+    }
+    try {
+      await withTransaction(async (client) => {
+        const locked = await client.query(
+          `SELECT id, email, password_hash, display_name, token_hash, expires_at
+           FROM pending_registrations WHERE id = $1 FOR UPDATE`,
+          [pending.id],
+        );
+        const row = locked.rows[0];
+        if (!row) return;
+        if (new Date(row.expires_at).getTime() <= Date.now()) {
+          throw validationError('Verification token has expired.');
+        }
+        const userId = uuidv7();
+        await client.query(
+          `INSERT INTO users (id, email, password_hash, display_name, email_verified_at)
+           VALUES ($1, $2, $3, $4, now())`,
+          [userId, row.email, row.password_hash, row.display_name],
+        );
+        await client.query(
+          `INSERT INTO one_time_tokens (id, user_id, purpose, token_hash, expires_at, used_at)
+           VALUES ($1, $2, 'email_verification', $3, $4, now())
+           ON CONFLICT (token_hash) DO NOTHING`,
+          [uuidv7(), userId, row.token_hash, row.expires_at],
+        );
+        await client.query(
+          `UPDATE email_jobs SET user_id = $2, pending_registration_id = NULL
+           WHERE pending_registration_id = $1`,
+          [row.id, userId],
+        );
+        await client.query('DELETE FROM pending_registrations WHERE id = $1', [row.id]);
+      });
+    } catch (err) {
+      if (err && err.code === '23505') {
+        throw new AppError('EMAIL_ALREADY_REGISTERED', 409, 'Email is already registered.');
+      }
+      throw err;
+    }
+    res.status(204).end();
+    return;
+  }
+
   const { rows } = await getPool().query(
     `SELECT id, user_id, expires_at, used_at FROM one_time_tokens
      WHERE token_hash = $1 AND purpose = 'email_verification'`,
-    [sha256Hex(req.body.token)],
+    [tokenHash],
   );
   const row = rows[0];
   if (!row) {
@@ -459,6 +476,7 @@ router.patch('/me', requireAuth, async (req, res) => {
   if (emailChanged) {
     sets.push(`email = ${add(email)}`);
     sets.push('email_verified_at = NULL');
+    sets.push('token_version = token_version + 1');
   }
   if (sets.length === 0) {
     res.json(serializeUser(req.user));
@@ -474,10 +492,19 @@ router.patch('/me', requireAuth, async (req, res) => {
         `UPDATE users SET ${sets.join(', ')} WHERE id = ${idParam} RETURNING ${USER_RETURNING}`,
         params,
       );
-      const verificationToken = emailChanged
-        ? await createOneTimeToken(client, req.user.id, 'email_verification', 24 * 60 * 60 * 1000)
-        : null;
-      return { user: rows[0], verificationToken };
+      if (emailChanged) {
+        await client.query(
+          `UPDATE one_time_tokens SET used_at = now()
+           WHERE user_id = $1 AND purpose = 'email_verification' AND used_at IS NULL`,
+          [req.user.id],
+        );
+        await client.query(
+          `UPDATE refresh_tokens SET revoked_at = now()
+           WHERE user_id = $1 AND revoked_at IS NULL`,
+          [req.user.id],
+        );
+      }
+      return { user: rows[0] };
     });
   } catch (err) {
     if (err && err.code === '23505') {
@@ -486,9 +513,6 @@ router.patch('/me', requireAuth, async (req, res) => {
     throw err;
   }
 
-  if (outcome.verificationToken) {
-    logDevToken(req, 'email_verification', outcome.verificationToken, { userId: req.user.id });
-  }
   res.json(serializeUser(outcome.user));
 });
 
