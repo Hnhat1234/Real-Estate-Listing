@@ -68,12 +68,6 @@ variable "Private_Subnet_2_CIDR_Block" {
 
 # Lambda
 
-variable "Lambda_role_arn" {
-  description = "IAM role ARN for Lambdas. Defaults to the Learner Lab LabRole in the current account."
-  type        = string
-  default     = ""
-}
-
 variable "Lambda_private_function_name" {
   description = "Private Lambda Function (API backend + database)"
   type        = string

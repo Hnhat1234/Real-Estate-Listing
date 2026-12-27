@@ -10,7 +10,7 @@ terraform {
     }
     random = {
       source  = "hashicorp/random"
-      version = "~> 3.7"
+      version = "~> 3.6"
     }
     archive = {
       source  = "hashicorp/archive"
@@ -39,9 +39,6 @@ data "aws_availability_zones" "available" {
 locals {
   account_id = data.aws_caller_identity.current.account_id
   azs        = slice(data.aws_availability_zones.available.names, 0, 2)
-
-  # Learner Lab provides LabRole; no IAM roles are created by this configuration.
-  lambda_role_arn = var.Lambda_role_arn != "" ? var.Lambda_role_arn : "arn:aws:iam::${local.account_id}:role/LabRole"
 
   site_origin = var.SiteOrigin != "" ? var.SiteOrigin : "https://${aws_cloudfront_distribution.web.domain_name}"
 
@@ -480,10 +477,149 @@ resource "aws_cloudwatch_log_group" "migrate" {
   retention_in_days = 30
 }
 
+# -----------------------------------------------------------------------------
+# IAM execution roles (one dedicated, least-privilege role per Lambda)
+# -----------------------------------------------------------------------------
+
+data "aws_iam_policy_document" "lambda_assume_role" {
+  statement {
+    effect  = "Allow"
+    actions = ["sts:AssumeRole"]
+
+    principals {
+      type        = "Service"
+      identifiers = ["lambda.amazonaws.com"]
+    }
+  }
+}
+
+# Private API backend: logs + X-Ray only. It reaches RDS over the VPC with
+# credentials from the environment and defers S3/Rekognition work to the public
+# worker, so it needs no S3, Rekognition, or Lambda invoke permissions.
+resource "aws_iam_role" "backend" {
+  name               = "${var.VPC_name}-backend-lambda"
+  assume_role_policy = data.aws_iam_policy_document.lambda_assume_role.json
+
+  tags = {
+    Name = "${var.VPC_name}-backend-lambda"
+  }
+}
+
+data "aws_iam_policy_document" "backend" {
+  statement {
+    sid       = "CloudWatchLogs"
+    actions   = ["logs:CreateLogStream", "logs:PutLogEvents"]
+    resources = ["${aws_cloudwatch_log_group.backend.arn}:*"]
+  }
+
+  statement {
+    sid       = "XRayTracing"
+    actions   = ["xray:PutTraceSegments", "xray:PutTelemetryRecords"]
+    resources = ["*"]
+  }
+}
+
+resource "aws_iam_role_policy" "backend" {
+  name   = "${var.VPC_name}-backend-lambda"
+  role   = aws_iam_role.backend.id
+  policy = data.aws_iam_policy_document.backend.json
+}
+
+# Public worker: reads/writes/deletes media objects under listings/*, calls
+# Rekognition, invokes the backend and itself, logs, and traces with X-Ray.
+resource "aws_iam_role" "public_worker" {
+  name               = "${var.VPC_name}-public-worker-lambda"
+  assume_role_policy = data.aws_iam_policy_document.lambda_assume_role.json
+
+  tags = {
+    Name = "${var.VPC_name}-public-worker-lambda"
+  }
+}
+
+data "aws_iam_policy_document" "public_worker" {
+  statement {
+    sid       = "CloudWatchLogs"
+    actions   = ["logs:CreateLogStream", "logs:PutLogEvents"]
+    resources = ["${aws_cloudwatch_log_group.public_worker.arn}:*"]
+  }
+
+  statement {
+    sid       = "XRayTracing"
+    actions   = ["xray:PutTraceSegments", "xray:PutTelemetryRecords"]
+    resources = ["*"]
+  }
+
+  statement {
+    sid = "MediaBucketObjects"
+    actions = [
+      "s3:GetObject",
+      "s3:GetObjectVersion",
+      "s3:PutObject",
+      "s3:DeleteObject",
+    ]
+    resources = ["${aws_s3_bucket.media.arn}/listings/*"]
+  }
+
+  statement {
+    sid = "RekognitionImageAnalysis"
+    actions = [
+      "rekognition:DetectLabels",
+      "rekognition:DetectModerationLabels",
+    ]
+    resources = ["*"]
+  }
+
+  statement {
+    sid     = "InvokeBackendAndSelf"
+    actions = ["lambda:InvokeFunction"]
+    resources = [
+      aws_lambda_function.backend.arn,
+      aws_lambda_function.public_worker.arn,
+    ]
+  }
+}
+
+resource "aws_iam_role_policy" "public_worker" {
+  name   = "${var.VPC_name}-public-worker-lambda"
+  role   = aws_iam_role.public_worker.id
+  policy = data.aws_iam_policy_document.public_worker.json
+}
+
+# Database migration Lambda: logs + X-Ray only (RDS access is network/credentials).
+resource "aws_iam_role" "migrate" {
+  name               = "${var.VPC_name}-migrate-lambda"
+  assume_role_policy = data.aws_iam_policy_document.lambda_assume_role.json
+
+  tags = {
+    Name = "${var.VPC_name}-migrate-lambda"
+  }
+}
+
+data "aws_iam_policy_document" "migrate" {
+  statement {
+    sid       = "CloudWatchLogs"
+    actions   = ["logs:CreateLogStream", "logs:PutLogEvents"]
+    resources = ["${aws_cloudwatch_log_group.migrate.arn}:*"]
+  }
+
+  statement {
+    sid       = "XRayTracing"
+    actions   = ["xray:PutTraceSegments", "xray:PutTelemetryRecords"]
+    resources = ["*"]
+  }
+}
+
+resource "aws_iam_role_policy" "migrate" {
+  name   = "${var.VPC_name}-migrate-lambda"
+  role   = aws_iam_role.migrate.id
+  policy = data.aws_iam_policy_document.migrate.json
+}
+
 # Private API backend (inside the VPC, database access only).
 resource "aws_lambda_function" "backend" {
   function_name    = var.Lambda_private_function_name
-  role             = local.lambda_role_arn
+  role             = aws_iam_role.backend.arn
+  depends_on       = [aws_iam_role_policy.backend]
   runtime          = "nodejs22.x"
   handler          = "lambda.handler"
   filename         = data.archive_file.backend.output_path
@@ -541,7 +677,7 @@ resource "aws_lambda_function" "backend" {
 # invocation of the private backend.
 resource "aws_lambda_function" "public_worker" {
   function_name    = var.Lambda_Public_function_name
-  role             = local.lambda_role_arn
+  role             = aws_iam_role.public_worker.arn
   runtime          = "nodejs22.x"
   handler          = "handler.handler"
   filename         = data.archive_file.public_lambda.output_path
@@ -582,7 +718,8 @@ resource "aws_lambda_function" "public_worker" {
 # Database migration Lambda (inside the VPC).
 resource "aws_lambda_function" "migrate" {
   function_name    = var.Migrate_function_name
-  role             = local.lambda_role_arn
+  role             = aws_iam_role.migrate.arn
+  depends_on       = [aws_iam_role_policy.migrate]
   runtime          = "nodejs22.x"
   handler          = "migrate.handler"
   filename         = data.archive_file.backend.output_path
