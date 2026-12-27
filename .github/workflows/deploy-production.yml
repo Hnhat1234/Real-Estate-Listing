@@ -46,7 +46,7 @@ jobs:
 
       - name: Build
         run: pnpm build
-        env:
+        env: 
           NEXT_PUBLIC_API_URL: ${{ vars.NEXT_PUBLIC_API_URL }}
           NEXT_PUBLIC_MAP_TILE_URL: ${{ vars.NEXT_PUBLIC_MAP_TILE_URL }}
           NEXT_PUBLIC_GOOGLE_MAPS_API_KEY: ${{ secrets.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY }}
@@ -154,7 +154,6 @@ jobs:
       IMAGE_LAMBDA_FUNCTION_NAME: ${{ vars.IMAGE_LAMBDA_FUNCTION_NAME || 'real-estate-listing-065158220553' }}
       MIGRATE_LAMBDA_FUNCTION_NAME: ${{ vars.MIGRATE_LAMBDA_FUNCTION_NAME || 'real-estate-listing-migrate' }}
       LAMBDA_ALIAS: ${{ vars.LAMBDA_ALIAS }}
-      LAMBDA_ROLE_ARN: ${{ vars.LAMBDA_ROLE_ARN }}
     steps:
       - uses: actions/checkout@v4
 
@@ -165,6 +164,8 @@ jobs:
           role-session-name: gha-lambda-${{ github.run_id }}
 
       - name: Deploy Backend Lambda
+        env:
+          LAMBDA_ROLE_ARN: ${{ vars.BACKEND_LAMBDA_ROLE_ARN }}
         run: bash scripts/deploy-lambda.sh
 
       - name: Deploy Public Lambda
@@ -173,6 +174,7 @@ jobs:
           LAMBDA_HANDLER: handler.handler
           LAMBDA_INCLUDE: public_lambda/
           LAMBDA_TIMEOUT: 60
+          LAMBDA_ROLE_ARN: ${{ vars.PUBLIC_LAMBDA_ROLE_ARN }}
         run: bash scripts/deploy-lambda.sh
 
       - name: Deploy Migrate Lambda
@@ -183,6 +185,7 @@ jobs:
           LAMBDA_ALIAS: ""
           LAMBDA_INCLUDE: "migrate.js src/db src/lib"
           LAMBDA_ENV_VARS: "ADMIN_PASSWORD"
+          LAMBDA_ROLE_ARN: ${{ vars.MIGRATE_LAMBDA_ROLE_ARN }}
           ADMIN_PASSWORD: ${{ secrets.ADMIN_PASSWORD }}
         run: bash scripts/deploy-lambda.sh
 
