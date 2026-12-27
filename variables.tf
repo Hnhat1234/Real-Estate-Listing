@@ -77,7 +77,7 @@ variable "Lambda_private_function_name" {
 variable "Lambda_Public_function_name" {
   description = "Public Lambda Function (images, Rekognition, email)"
   type        = string
-  default     = "real-estate-listing"
+  default     = "real-estate-listing-065158220553"
 }
 
 variable "Migrate_function_name" {

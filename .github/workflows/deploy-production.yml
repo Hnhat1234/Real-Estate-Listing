@@ -1,0 +1,231 @@
+name: Deploy Production
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "frontend/**"
+      - "backend/**"
+      - "public_lambda/**"
+      - "database/**"
+      - "scripts/**"
+      - "docs/API.md"
+      - ".github/workflows/deploy-production.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+jobs:
+  build-frontend:
+    runs-on: ubuntu-latest
+    environment: production
+    defaults:
+      run:
+        working-directory: frontend/main
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.28.11
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: frontend/main/pnpm-lock.yaml
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      - name: Build
+        run: pnpm build
+        env:
+          NEXT_PUBLIC_API_URL: ${{ vars.NEXT_PUBLIC_API_URL }}
+          NEXT_PUBLIC_MAP_TILE_URL: ${{ vars.NEXT_PUBLIC_MAP_TILE_URL }}
+          NEXT_PUBLIC_GOOGLE_MAPS_API_KEY: ${{ secrets.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY }}
+
+      - name: Test
+        run: |
+          pnpm lint
+          pnpm exec tsc --noEmit
+          pnpm run --if-present test
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: site-out
+          path: frontend/main/out
+          if-no-files-found: error
+
+  deploy-site:
+    needs: build-frontend
+    runs-on: ubuntu-latest
+    environment: production
+    env:
+      AWS_REGION: ${{ vars.AWS_REGION || 'us-east-1' }}
+      WEB_BUCKET: ${{ vars.WEB_BUCKET || 'real-estate-listing' }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: site-out
+          path: out
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+          role-session-name: gha-site-${{ github.run_id }}
+
+      - name: Upload hashed assets
+        run: |
+          aws s3 sync out/ "s3://${WEB_BUCKET}" --delete \
+            --cache-control "public,max-age=31536000,immutable" \
+            --exclude "*.html" --exclude "*.txt" --exclude "*.json" --exclude "*.xml"
+
+      - name: Upload documents
+        run: |
+          aws s3 sync out/ "s3://${WEB_BUCKET}" --delete \
+            --cache-control "public,max-age=0,must-revalidate" \
+            --exclude "*" --include "*.html" --include "*.txt" --include "*.json" --include "*.xml"
+
+  build-backend:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgis/postgis:16-3.4
+        env:
+          POSTGRES_PASSWORD: integration-test-only
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      RUN_ADMIN_DB_TESTS: "1"
+      RUN_LOCATION_DB_TESTS: "1"
+      RUN_LISTING_DB_TESTS: "1"
+      PGHOST: 127.0.0.1
+      PGPORT: "5432"
+      PGUSER: postgres
+      PGPASSWORD: integration-test-only
+      PGDATABASE: postgres
+      DB_HOST: 127.0.0.1
+      DB_PORT: "5432"
+      DB_USER: postgres
+      DB_PASSWORD: integration-test-only
+      DB_NAME: postgres
+      DB_SSL: "false"
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+
+      - name: Install
+        run: npm ci
+
+      - name: Build
+        run: npm run build
+
+      - name: Test
+        run: npm test
+
+  deploy-lambda:
+    needs: build-backend
+    runs-on: ubuntu-latest
+    environment: production
+    env:
+      AWS_REGION: ${{ vars.AWS_REGION || 'us-east-1' }}
+      LAMBDA_FUNCTION_NAME: ${{ vars.LAMBDA_FUNCTION_NAME || 'real-estate-listing-database' }}
+      IMAGE_LAMBDA_FUNCTION_NAME: ${{ vars.IMAGE_LAMBDA_FUNCTION_NAME || 'real-estate-listing-065158220553' }}
+      MIGRATE_LAMBDA_FUNCTION_NAME: ${{ vars.MIGRATE_LAMBDA_FUNCTION_NAME || 'real-estate-listing-migrate' }}
+      LAMBDA_ALIAS: ${{ vars.LAMBDA_ALIAS }}
+      LAMBDA_ROLE_ARN: ${{ vars.LAMBDA_ROLE_ARN }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+          role-session-name: gha-lambda-${{ github.run_id }}
+
+      - name: Deploy Backend Lambda
+        run: bash scripts/deploy-lambda.sh
+
+      - name: Deploy Public Lambda
+        env:
+          LAMBDA_FUNCTION_NAME: ${{ env.IMAGE_LAMBDA_FUNCTION_NAME }}
+          LAMBDA_HANDLER: handler.handler
+          LAMBDA_INCLUDE: public_lambda/
+          LAMBDA_TIMEOUT: 60
+        run: bash scripts/deploy-lambda.sh
+
+      - name: Deploy Migrate Lambda
+        env:
+          LAMBDA_FUNCTION_NAME: ${{ env.MIGRATE_LAMBDA_FUNCTION_NAME }}
+          LAMBDA_HANDLER: migrate.handler
+          LAMBDA_TIMEOUT: 60
+          LAMBDA_ALIAS: ""
+          LAMBDA_INCLUDE: "migrate.js src/db src/lib"
+          LAMBDA_ENV_VARS: "ADMIN_PASSWORD"
+          ADMIN_PASSWORD: ${{ secrets.ADMIN_PASSWORD }}
+        run: bash scripts/deploy-lambda.sh
+
+  migrate:
+    needs: deploy-lambda
+    runs-on: ubuntu-latest
+    environment: production
+    env:
+      AWS_REGION: ${{ vars.AWS_REGION || 'us-east-1' }}
+      API_NAME: ${{ vars.API_NAME || 'real-estate-listing' }}
+      API_STAGE: ${{ vars.API_STAGE || 'v1' }}
+      LAMBDA_FUNCTION_NAME: ${{ vars.LAMBDA_FUNCTION_NAME || 'real-estate-listing-database' }}
+      IMAGE_LAMBDA_FUNCTION_NAME: ${{ vars.IMAGE_LAMBDA_FUNCTION_NAME || 'real-estate-listing-065158220553' }}
+      MIGRATE_LAMBDA_FUNCTION_NAME: ${{ vars.MIGRATE_LAMBDA_FUNCTION_NAME || 'real-estate-listing-migrate' }}
+      CORS_ALLOW_ORIGIN: ${{ vars.CORS_ALLOW_ORIGIN }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+          role-session-name: gha-migrate-${{ github.run_id }}
+
+      - name: Run database migrations
+        run: |
+          aws lambda invoke \
+            --function-name "${MIGRATE_LAMBDA_FUNCTION_NAME}" \
+            --payload '{"action":"migrate"}' \
+            --cli-binary-format raw-in-base64-out \
+            /tmp/migrate-out.json
+          cat /tmp/migrate-out.json
+          jq -e '.ok == true' /tmp/migrate-out.json >/dev/null
+
+      - name: Initialize admin account
+        run: |
+          aws lambda invoke \
+            --function-name "${MIGRATE_LAMBDA_FUNCTION_NAME}" \
+            --payload '{"action":"init-admin"}' \
+            --cli-binary-format raw-in-base64-out \
+            /tmp/init-admin-out.json
+          cat /tmp/init-admin-out.json
+          jq -e '.ok == true' /tmp/init-admin-out.json >/dev/null
+
+      - name: Sync API Gateway
+        run: bash scripts/api-gateway.sh apply
