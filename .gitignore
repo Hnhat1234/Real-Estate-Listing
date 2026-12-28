@@ -2,3 +2,7 @@
 .env
 backend/
 frontend/
+public_lambda/
+.build/
+.terraform/
+terraform.tfstate
