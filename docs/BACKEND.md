@@ -40,6 +40,7 @@ backend/
 │   └── integration.js        # Isolated Docker/PostGIS test runner and cleanup
 ├── src/
 │   ├── db/
+│   │   ├── init-admin.js     # Bootstrap admin account from ADMIN_PASSWORD (create or update)
 │   │   └── migrate.js        # Migration loader, runner, status, advisory lock, CLI
 │   ├── lib/
 │   │   ├── config.js         # Environment parsing (db, jwt, password, login, media, email, rekognition)
@@ -48,6 +49,7 @@ backend/
 │   │   ├── errors.js         # AppError + validation/invalid-credentials/forbidden/not-found/conflict helpers
 │   │   ├── image-jobs.js     # Versioned asynchronous worker delivery
 │   │   ├── image-processing.js # AWS analysis outside transactions; guarded result persistence
+│   │   ├── image-request.js  # AsyncLocalStorage context deferring S3/analysis work to the public Lambda
 │   │   ├── jwt.js            # HS256 access token sign/verify with jose
 │   │   ├── password.js       # scrypt hash/verify + dummy verification
 │   │   ├── pagination.js     # Listing cursors and shared Admin pagination
@@ -77,6 +79,7 @@ backend/
 │           ├── listing-service.js # Listing CRUD, publish/archive, and detail access
 │           ├── search-service.js # Public/owned queries, shared media joins, precise cursors
 │           ├── images-service.js # Owner image operations and worker entry helpers
+│           ├── labels.js # Label groups and Rekognition label standardization
 │           ├── repository.js # Shared listing projections, lookups, and owner checks
 │           ├── serializers.js # Listing and image response shapes
 │           └── validation.js # Listing bodies, filters, and image upload/reorder rules
@@ -87,6 +90,7 @@ backend/
     ├── health.test.js           # Lambda handler health tests (direct and stage-prefixed paths)
     ├── http-errors.test.js      # Oversized and malformed JSON errors
     ├── image-jobs.test.js       # Worker delivery and configuration errors
+    ├── image-request.test.js    # Image request handoff: deferred S3 operations and sticky IDs
     ├── listings-integration.test.js # Real PostGIS pagination, price, filters, and listing/image flow
     ├── listings-routes.test.js  # listing route error/validation and ingester key tests
     ├── listings-validation.test.js # listing validation, query parsing, cursor, image rules tests

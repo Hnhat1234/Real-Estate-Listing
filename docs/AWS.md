@@ -1,10 +1,6 @@
 # AWS Architecture
 
-This document describes the planned AWS architecture and CDK stacks.
-
-## Accounts and regions
-
-Deploy the course project to AWS Learner Lab. Use `us-east-1` by default or `us-west-2` if needed, and keep regional resources in the same selected region. The GitHub repository variable `AWS_REGION` overrides the workflows' default. CloudFront is a global service. Reuse the provided `LabRole` for Lambda and `LabInstanceProfile` if EC2 is used. Tag project resources with `Project` and `Owner`.
+This document describes the planned AWS architecture.
 
 ## Network
 
@@ -34,20 +30,6 @@ Deploy the course project to AWS Learner Lab. Use `us-east-1` by default or `us-
 | **CloudWatch** | Log groups per Lambda (30-day retention), alarms, dashboard | JSON structured logs |
 | **X-Ray** | Active tracing on all Lambdas and API Gateway | Sampled in prod |
 | **WAF** | *(optional, prod only)* AWS managed rule set on CloudFront | Blocks common exploits and bad bots |
-
-## CDK stack layout
-
-| Stack | Resources |
-| --- | --- |
-| `NetworkStack` | VPC, subnets, endpoints, security groups |
-| `DataStack` | RDS instance, subnet group, parameter group, DB secret |
-| `AuthStack` | JWT signing secret in Secrets Manager |
-| `StorageStack` | Web bucket, media bucket, bucket policies, CORS, lifecycle rules |
-| `ApiStack` | API Gateway, API/authorizer/public worker Lambdas, S3 event notification, IAM roles |
-| `WebStack` | CloudFront distribution, OAC, ACM certificate, Route 53 record |
-| `ObservabilityStack` | Alarms, dashboard, log retention |
-
-Stack dependencies: `NetworkStack` → `DataStack` → `ApiStack`; `AuthStack` and `StorageStack` feed `ApiStack` and `WebStack`.
 
 ## Data flows
 
@@ -79,17 +61,15 @@ Stack dependencies: `NetworkStack` → `DataStack` → `ApiStack`; `AuthStack` a
 
 ## IAM
 
-For Learner Lab, use the supplied roles and verify their permissions before deploying. The table lists permissions needed by the proposed architecture. The backend Lambdas connect directly to the private RDS instance endpoint and read database credentials from the configured environment/Secrets Manager. `public_lambda` runs outside the VPC, calls S3 and Rekognition, and invokes the backend over IAM for authorization and database work. GitHub OIDC requires a preconfigured deploy role.
+All IAM Role are apply least privilege permissions.
 
 | Role | Permissions |
 | --- | --- |
 | Authorizer Lambda | `secretsmanager:GetSecretValue` for the JWT signing secret, logs scoped to its log group, `xray:PutTraceSegments` |
 | API Lambda | Access to the private RDS endpoint (database credentials from env or Secrets Manager), Secrets Manager read for the JWT secret, logs, X-Ray. No S3, Rekognition, Gmail, or outbound Lambda invoke permissions. |
 | Public worker Lambda | `s3:PutObject` on media `listings/*` (presign), `s3:GetObject` and `s3:GetObjectVersion` on media `listings/*`, `s3:DeleteObject` on media `listings/*`, `rekognition:DetectLabels`, `rekognition:DetectModerationLabels`, `lambda:InvokeFunction` on the backend and itself, logs, X-Ray |
-| GitHub Actions | OIDC trust to a deploy role: `cloudformation:*`, `s3:*` on CDK staging bucket, `iam:PassRole` limited to CDK roles |
+| GitHub Actions | OIDC trust to a deploy site and lambda |
 | CloudFront | OAC read on the web bucket only |
-
-No wildcard `Action: "*"` or `Resource: "*"` in application roles. Presigned URLs are scoped to a single object key and expire in 5 minutes.
 
 ## Security
 
