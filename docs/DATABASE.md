@@ -1,6 +1,6 @@
 # Database
 
-`database/schema.sql` is the initial schema for local PostgreSQL 16 with PostGIS and `pg_trgm`. The RDS deployment, Lambda connection setup, and migration tooling below are planned.
+`database/schema.sql` is the initial schema for PostgreSQL 16 with PostGIS and `pg_trgm`. Terraform provisions RDS PostgreSQL 16, the backend Lambda connects directly from private subnets, and the migration runner and Migrate Lambda are implemented. Forward migrations live in `database/migrations/`.
 
 ## Entity relationship
 
@@ -49,6 +49,7 @@ erDiagram
     text title
     text description
     text property_type
+    text listing_type
     text status
     numeric price_amount
     char currency
@@ -96,13 +97,14 @@ CREATE TYPE image_status   AS ENUM ('pending', 'ready', 'rejected');
 CREATE TYPE user_role      AS ENUM ('user', 'agent', 'admin');
 CREATE TYPE user_status    AS ENUM ('active', 'disabled');
 CREATE TYPE one_time_token_purpose AS ENUM ('password_reset', 'email_verification');
+CREATE TYPE listing_type   AS ENUM ('for_rent', 'for_sale', 'transfer'); -- migration 0006
 ```
 
 ## Tables
 
 ### `users`
 
-The source of truth for identities, credentials, and roles. Created by promoting a verified `pending_registrations` row during `POST /auth/verify-email`, or by the seed script.
+The source of truth for identities, credentials, and roles. Created by promoting a verified `pending_registrations` row during `POST /auth/verify-email`, or by the Migrate Lambda `init-admin` action.
 
 ```sql
 CREATE TABLE users (
@@ -225,6 +227,7 @@ CREATE TABLE listings (
   title         text NOT NULL CHECK (char_length(title) BETWEEN 5 AND 200),
   description   text CHECK (char_length(description) <= 5000),
   property_type property_type NOT NULL,
+  listing_type  listing_type NOT NULL DEFAULT 'for_sale',
   status        listing_status NOT NULL DEFAULT 'draft',
   price_amount  numeric(14,2) NOT NULL CHECK (price_amount > 0),
   currency      char(3) NOT NULL,
@@ -251,7 +254,7 @@ CREATE TABLE listings (
 );
 ```
 
-`geography(Point,4326)` is chosen over `geometry` so `ST_DWithin` takes meters directly. The generated `search_doc` keeps full-text in sync without triggers; `'simple'` avoids language-specific stemming for mixed-language content.
+`geography(Point,4326)` is chosen over `geometry` so `ST_DWithin` takes meters directly. The generated `search_doc` keeps full-text in sync without triggers; `'simple'` avoids language-specific stemming for mixed-language content. `listing_type` is added by migration `0006_listing_type.sql`.
 
 ### `listing_images`
 
@@ -270,6 +273,8 @@ CREATE TABLE listing_images (
   processed_at  timestamptz
 );
 ```
+
+Migration `0003_image_moderation.sql` additionally adds `processing_version`, `reprocess_requested_at`, `moderation_decision`, `moderation_reason`, `moderated_by`, and `moderated_at` to existing and new databases. It also creates `image_admin_audit`.
 
 ### `image_labels`
 
@@ -410,7 +415,7 @@ For `distance` sort, the cursor carries `distance_m` rounded to 3 decimals plus 
 ## Migrations
 
 - Baseline: `database/schema.sql` is the initial schema. The backend runner records it in `schema_migrations` as `0000_schema.sql`.
-- Forward migrations live in `database/migrations/` as `NNNN_description.sql` and run in filename order. Never edit `schema.sql` or an applied migration; the runner checks SHA-256 checksums and fails on a mismatch. Add a new file instead.
+- Forward migrations live in `database/migrations/` as `NNNN_description.sql` and run in filename order. Current migrations: `0001_account_admin_audit.sql`, `0002_listing_admin_audit.sql`, `0003_image_moderation.sql`, `0004_email_jobs.sql`, `0005_pending_registrations.sql`, `0006_listing_type.sql`. Never edit `schema.sql` or an applied migration; the runner checks SHA-256 checksums and fails on a mismatch. Add a new file instead.
 - Runner: `backend/src/db/migrate.js` (plain Node + `pg`, no extra dependencies). It takes `pg_advisory_lock(4921)`, runs each file in a transaction, and stores name, checksum, and `applied_at` in `schema_migrations`. Files that manage their own `BEGIN`/`COMMIT`, or start with `-- migrate:no-transaction` (for `CREATE INDEX CONCURRENTLY`), run without the wrapper transaction.
 - Commands from `backend/`:
   - `npm run db:migrate` or `npm run db:init` — apply the baseline and any pending migrations; safe to re-run. If a database already has the schema (for example initialized by Docker's `schema.sql` mount), the baseline is adopted instead of re-run.
@@ -423,20 +428,18 @@ For `distance` sort, the cursor carries `distance_m` rounded to 3 decimals plus 
 
 ## Connection handling
 
-- Connect Lambdas directly to the private RDS instance endpoint; the pool is a single `pg.Pool` per execution environment configured from Lambda environment variables (or runtime secret loading when deployed that way).
-- `pg` pool size 1 per execution environment; keep Lambda concurrency sized so connections stay within the RDS limit.
-- Set `statement_timeout = 5s` and `idle_in_transaction_session_timeout = 10s`.
-- Use unnamed statements (`prepare: false`) only when a pooling layer requires it; direct RDS connections can use the default prepared statements.
+- Lambda functions connect directly to the private RDS instance endpoint with credentials from Lambda environment variables.
+- The connection pool is a module-scoped `pg.Pool` with `max: 1` per execution environment and a 5-second connection timeout. Keep Lambda concurrency sized so connections stay within the RDS limit.
+- `DB_SSL` enables TLS explicitly or automatically when `DB_HOST` matches `*.rds.amazonaws.com`; the Terraform parameter group sets `rds.force_ssl = 1`.
+- RDS connections use default prepared statements; no pooling layer requires unnamed statements.
 
 ## Retention and cleanup
 
-- Soft-deleted listings (`deleted_at`) are purged after 30 days by a scheduled job that also deletes S3 objects for cascaded images.
-- `image_labels` and `listing_images` follow the listing via `ON DELETE CASCADE` on hard purge.
-- `refresh_tokens` are deleted 30 days after `expires_at` (allows reuse detection to outlive the token).
-- `one_time_tokens` are deleted 24 hours after `expires_at`.
-- `pending_registrations` expire after 24 hours. There is no scheduled sweeper yet; expired rows remain until replaced by a new registration/resend or removed administratively.
-- RDS automated backups: 7 days (dev), 14 days (prod); PITR enabled.
-- `pg_stat_statements` enabled in the parameter group for slow-query review.
+- Soft-deleted listings (`deleted_at`) are intended to be purged after 30 days by a scheduled job that also deletes S3 objects for cascaded images. This job is not implemented yet.
+- `refresh_tokens` and `one_time_tokens` cleanup is planned (30 days after expiry / 24 hours after expiry respectively); no scheduled sweeper is configured yet.
+- `pending_registrations` expire after 24 hours. Expired rows remain until replaced by a new registration/resend or removed administratively.
+- RDS automated backups default to 7 days (`RDS_backup_retention_period`); Multi-AZ is configurable (`RDS_multi_az`).
+- `pg_stat_statements` is enabled in the RDS parameter group for slow-query review.
 
 ## Account administration audit
 

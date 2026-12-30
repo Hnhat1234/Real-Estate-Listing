@@ -1,97 +1,106 @@
 # AWS Architecture
 
-This document describes the planned AWS architecture.
-
-## Network
+The AWS infrastructure is defined in Terraform ([`main.tf`](../main.tf), [`variables.tf`](../variables.tf)). This document summarizes the provisioned resources, data flows, IAM, and operational settings.
 
 ![AWS architecture diagram](diagram.png)
 
-- Two AZs, one public and one private subnet per AZ. RDS subnet group spans both private subnets.
-- RDS is not publicly accessible. Security group ingress only from the Lambda security group on 5432.
-- API Gateway sends normal requests to the backend Lambda inside the VPC and routes image upload/object and processing requests plus `POST /emails/send` to `public_lambda` outside it. Public worker routes include creating presigned upload URLs, completing uploads, deleting images, Admin image detail/moderation/reprocess, email delivery, and S3 `ObjectCreated` events under `listings/`.
-- `public_lambda` is the only function that interacts with S3, Rekognition, and Gmail SMTP: it creates presigned upload URLs, checks/reads/deletes media objects, calls Rekognition, and sends verification/reset emails. It invokes the private backend through IAM to authenticate/authorize callers, read or write database state, prepare email jobs, and record email completion. The backend performs database work only for these routes and needs no S3 Gateway Endpoint or NAT; the browser triggers email delivery through the public route so the private Lambda never invokes `public_lambda`.
-- CloudFront serves the web and image buckets and fronts API Gateway.
+## Network
+
+- VPC `10.0.0.0/16` across two availability zones, with a public and private subnet in each AZ.
+- Public subnets route to an internet gateway. Private subnets have no NAT or internet route; their Lambdas reach only RDS.
+- RDS is not publicly accessible. Its security group allows port `5432` only from the Lambda security group, and its subnet group spans the private subnets.
+- API Gateway sends the default route to the private backend Lambda inside the VPC and the image/email routes to the public worker Lambda outside the VPC.
+- CloudFront serves only the private web bucket through Origin Access Control. API Gateway and the media bucket are reached directly.
+
+### API Gateway routes
+
+HTTP API stage `v1` with `auto_deploy = true`, default throttling burst `100` and rate `50`, and CORS for the configured site origin (`SiteOrigin`, or the CloudFront domain when empty). Methods: `GET, POST, PATCH, DELETE, OPTIONS`; headers: `Authorization, Content-Type`.
+
+Public worker routes (outside the VPC):
+
+- `POST /listings/{id}/images`
+- `POST /listings/{id}/images/upload`
+- `POST /listings/{id}/images/{imageId}/complete`
+- `DELETE /listings/{id}/images/{imageId}`
+- `GET /admin/images/{imageId}`
+- `PATCH /admin/images/{imageId}/moderation`
+- `POST /admin/images/{imageId}/reprocess`
+- `POST /emails/send`
+
+All other routes use the `$default` route to the backend Lambda. A JWT Lambda authorizer is not configured; the backend validates bearer tokens in its Express auth middleware.
 
 ## Services
 
 | Service | Configuration | Notes |
 | --- | --- | --- |
-| **CloudFront** | Origin access control to the web bucket; 404 → `/index.html` | HTTPS, caching, custom domain + ACM cert |
-| **S3 — web** | Private, versioned | Holds the Next.js static export |
-| **S3 — media** | Private, versioned, lifecycle to IA after 90 days, CORS for `PUT` from the site origin | Holds listing photos |
-| **API Gateway** | HTTP API, stage `v1`, Lambda authorizer, per-route throttling | CORS restricted to the site origin |
-| **Lambda — authorizer** | Node.js `nodejs22.x`, 256 MB, 2 s timeout, result cache 300 s | Verifies HS256 JWTs outside the VPC |
-| **Lambda — API** | Node.js `nodejs22.x`, 512 MB, 10 s timeout, esbuild bundle | Handles auth, listing/search/admin REST routes and all database reads/writes; no S3 or Rekognition access |
-| **Lambda — public worker** | Node.js `nodejs22.x`, outside the project VPC. Receives the image upload/object and processing routes, `POST /emails/send`, S3 `ObjectCreated` for `listings/`, and `email.send` jobs | Only function with S3, Rekognition, and Gmail SMTP access; invokes the private backend for authentication, authorization, database work, `email.prepare`, and `email.complete` |
-| **Rekognition** | `DetectLabels` (MaxLabels 20), `DetectModerationLabels` | Called by `public_lambda` |
-| **RDS** | PostgreSQL 16, `db.t4g.micro` dev / `db.t4g.medium` prod, Multi-AZ in prod, 7-day PITR | `postgis`, `pg_trgm` extensions |
-| **Secrets Manager** | Database credentials and the JWT signing key | Backend/authorizer Lambdas read credentials at runtime; `public_lambda` needs no database credentials |
-| **Gmail SMTP** | External `smtp.gmail.com` with an app password stored in the public Lambda environment | `public_lambda` sends queued verification/reset emails; if unset, non-production environments log tokens |
-| **CloudWatch** | Log groups per Lambda (30-day retention), alarms, dashboard | JSON structured logs |
-| **X-Ray** | Active tracing on all Lambdas and API Gateway | Sampled in prod |
-| **WAF** | *(optional, prod only)* AWS managed rule set on CloudFront | Blocks common exploits and bad bots |
+| **CloudFront** | Origin Access Control to the web bucket, default certificate, SPA fallback (403/404 → `/index.html` with 200) | Serves the Next.js static export |
+| **S3 — web** | Private, versioned, SSE-S3, bucket policy limited to CloudFront OAC | Holds the static site |
+| **S3 — media** | Private, versioned, SSE-S3, lifecycle to Standard-IA after 90 days and noncurrent version expiry after 30 days, CORS for `PUT`/`GET`/`HEAD` from the site origin, `ObjectCreated` events under `listings/` → public worker | Holds listing photos |
+| **API Gateway** | HTTP API, stage `v1`, `$default` backend route plus explicit public worker routes | CORS restricted to the site origin |
+| **Lambda — backend** | `nodejs22.x`, 512 MB, 10 s timeout, in private subnets, X-Ray active | Express app for auth, listing/search/admin APIs and database work; no S3, Rekognition, or Gmail access |
+| **Lambda — public worker** | `nodejs22.x`, 512 MB, 60 s timeout, outside the VPC, X-Ray active | Handles image upload/object routes, Admin image detail/moderation/reprocess, `POST /emails/send`, S3 `ObjectCreated`, and S3/Rekognition/Gmail SMTP calls |
+| **Lambda — migrate** | `nodejs22.x`, 512 MB, 60 s timeout, in private subnets, X-Ray active | Applies database migrations and bootstraps the admin account |
+| **RDS** | PostgreSQL 16, `db.t3.micro` default, 20 GB gp3, encrypted, single-AZ default, 7-day backup retention default, `rds.force_ssl = 1`, `pg_stat_statements` preloaded | `postgis` and `pg_trgm` extensions; no RDS Proxy |
+| **Secrets Manager** | `db-credentials` and `jwt-signing-key` secrets | Lambda environments currently receive the DB credentials and JWT secret directly from Terraform variables/random password |
+| **Rekognition** | `DetectLabels` and `DetectModerationLabels` | Called by `public_lambda` |
+| **Gmail SMTP** | `smtp.gmail.com` with `GMAIL_USER` and `GMAIL_APP_PASSWORD` in the public worker environment | Sends verification and password-reset emails |
+| **CloudWatch** | 30-day log groups per Lambda, error alarms for backend/public worker, RDS CPU alarm, dashboard | JSON logs |
+| **X-Ray** | Active tracing on all three Lambdas | |
+
+Not provisioned: WAF, ACM/custom domain, CloudFront distribution for the API or media bucket, API Gateway authorizer Lambda, API Gateway access logs.
 
 ## Data flows
 
 ### Authentication
 
-1. Browser calls `POST /auth/login` (public route, no authorizer) with email and password.
-2. The API Lambda verifies the scrypt hash, creates a refresh-token family, and returns a 15-minute HS256 access token plus an opaque refresh token.
-3. Subsequent protected calls carry `Authorization: Bearer <access-token>`.
-4. API Gateway invokes the **authorizer Lambda**, which verifies the signature, `iss`, `aud`, and `exp` using the signing key from Secrets Manager and returns `{ userId, role, sid, ver }`.
-5. The API Lambda loads the user and rejects stale tokens (`ver !== token_version`) or disabled accounts.
-6. `POST /auth/refresh` rotates the refresh token and issues a new access token; reuse of a rotated token revokes the family.
-7. Registration creates the pending row in RDS; the browser then calls `POST /emails/send` (routed to `public_lambda`), which invokes the backend `email.prepare` IAM operation to create the token and `email_jobs` row, sends the email through Gmail SMTP, and reports completion back through the `email.complete` IAM operation.
+1. Browser calls `POST /auth/login`; API Gateway invokes the backend Lambda.
+2. The backend verifies the scrypt hash, creates a refresh-token family, and returns an HS256 access token plus an opaque refresh token.
+3. Protected calls send `Authorization: Bearer <access-token>`. The backend middleware verifies the signature, `iss`, `aud`, and `exp`, loads the user, and rejects disabled accounts, unverified email, or stale `token_version`.
+4. `POST /auth/refresh` rotates the refresh token; reuse of a rotated token revokes the family.
+5. Registration writes a `pending_registrations` row. The browser calls `POST /emails/send` (public worker), which invokes the backend `email.prepare` IAM operation to create the token and `email_jobs` row, sends through Gmail SMTP, and reports completion through `email.complete`.
 
 ### Upload and labeling
 
-1. Browser calls `POST /listings/{id}/images` with file metadata; API Gateway routes it to the public image Lambda.
-2. The public image Lambda invokes the API Lambda to validate ownership and MIME type, enforce the 30-image limit, and write a `pending` `listing_images` row with the S3 key. Using its S3 permissions, the public image Lambda returns a presigned `PUT` URL (5-minute expiry, key `listings/{listingId}/{imageId}.{ext}`).
-3. Browser uploads directly to the S3 media bucket.
-4. The media bucket sends `s3:ObjectCreated:*` notifications to the public image Lambda for object keys starting with `listings/`.
-5. The public image Lambda asks the backend for pending work, reads the S3 object, calls `DetectLabels` and `DetectModerationLabels`, and submits the result to the backend for database persistence.
-6. If moderation confidence ≥ `MODERATION_BLOCK_THRESHOLD`, the backend marks the image `rejected` and the private source is retained for Admin review. Otherwise labels are written to `image_labels` and the image becomes `ready`.
-7. The frontend polls `GET /listings/{id}` (or refreshes) to see labels.
+1. Browser calls `POST /listings/{id}/images` (or `/images/upload`); API Gateway routes it to the public worker.
+2. The public worker invokes the backend to validate ownership/metadata, enforce the 30-image limit, and create the `pending` `listing_images` row. It then returns a presigned `PUT` URL (5-minute expiry, key `listings/{listingId}/{imageId}.{ext}`) or stores the raw upload bytes.
+3. Browser uploads directly to the media bucket.
+4. The bucket sends `ObjectCreated` events under `listings/` to the public worker.
+5. The public worker asks the backend for pending work, reads the object, and calls Rekognition `DetectLabels` and `DetectModerationLabels`.
+6. If moderation confidence meets `MODERATION_BLOCK_THRESHOLD`, the image is marked `rejected` and the source is retained. Otherwise labels are stored and the image becomes `ready`.
+7. The frontend polls or calls the `complete` endpoint to see labels and status.
 
 ### Search
 
-1. Browser calls `GET /listings?lat=…&lng=…&radiusKm=…&q=…`.
-2. API Lambda builds a parameterized SQL query against `listings` using PostGIS `ST_DWithin` and the `search_doc` index.
-3. Results are returned with an opaque cursor.
+1. Browser calls `GET /listings` with text, geo, price, area, type, sort, cursor, and limit parameters.
+2. The backend builds a parameterized PostGIS/full-text SQL query against RDS and returns published listings with an opaque cursor.
+
+### Database migrations
+
+CI deploys the migrate Lambda, invokes `{ "action": "migrate" }`, then `{ "action": "init-admin" }`. The Lambda runs inside the VPC and applies migrations with the same runner used locally.
 
 ## IAM
 
-All IAM Role are apply least privilege permissions.
-
 | Role | Permissions |
 | --- | --- |
-| Authorizer Lambda | `secretsmanager:GetSecretValue` for the JWT signing secret, logs scoped to its log group, `xray:PutTraceSegments` |
-| API Lambda | Access to the private RDS endpoint (database credentials from env or Secrets Manager), Secrets Manager read for the JWT secret, logs, X-Ray. No S3, Rekognition, Gmail, or outbound Lambda invoke permissions. |
-| Public worker Lambda | `s3:PutObject` on media `listings/*` (presign), `s3:GetObject` and `s3:GetObjectVersion` on media `listings/*`, `s3:DeleteObject` on media `listings/*`, `rekognition:DetectLabels`, `rekognition:DetectModerationLabels`, `lambda:InvokeFunction` on the backend and itself, logs, X-Ray |
-| GitHub Actions | OIDC trust to a deploy site and lambda |
+| Backend Lambda | CloudWatch Logs (own log group), X-Ray write, VPC ENI create/describe/delete |
+| Public worker Lambda | CloudWatch Logs (own log group), X-Ray write, `s3:GetObject`/`GetObjectVersion`/`PutObject`/`DeleteObject` on `media/listings/*`, `rekognition:DetectLabels`, `rekognition:DetectModerationLabels`, `lambda:InvokeFunction` on the backend and itself |
+| Migrate Lambda | CloudWatch Logs (own log group), X-Ray write, VPC ENI create/describe/delete |
+| GitHub Actions | OIDC role assumption configured through workflow variables |
 | CloudFront | OAC read on the web bucket only |
 
 ## Security
 
-- TLS everywhere (CloudFront, API Gateway, RDS `sslmode=require`).
-- S3 buckets block public access; only CloudFront reaches the web bucket.
-- Encryption at rest: SSE-S3 by default; SSE-KMS if per-object audit is required.
-- Media bucket key names are UUIDs; no user-controlled path segments.
-- API Gateway throttling per route, with stricter limits on auth routes.
-- Upload allowlist: `image/jpeg`, `image/png`; max 5 MiB validated by the public image Lambda before presigning and during processing.
-- Passwords: scrypt with `N=16384, r=8, p=1`, 16-byte salt; minimum 12 characters. Login lockout after 5 failures for 15 minutes.
-- JWT signing key: 256-bit random value in Secrets Manager, rotated with overlapping `kid`s; access tokens expire in 15 minutes.
-- Refresh tokens: opaque, only SHA-256 hashes stored, rotated on use, reuse revokes the session family.
+- TLS via CloudFront/API Gateway; RDS enforces SSL and the backend uses `DB_SSL=true`.
+- S3 buckets block public access; CloudFront reaches the web bucket only through OAC.
+- Encryption at rest: SSE-S3 on both buckets; RDS storage encrypted.
+- Media keys use UUID path segments only.
+- Passwords: scrypt (`N=16384, r=8, p=1`, 16-byte salt), 12-character minimum, login lockout after 5 failures for 15 minutes.
+- JWT: HS256 with a Terraform-generated 64-character secret, `iss`/`aud`/`exp` verified in the backend, 15-minute access token lifetime.
+- Refresh tokens: opaque, SHA-256 hashed in RDS, rotated on use, reuse revokes the family.
 
-## Cost
+## Cost and recovery
 
-Fixed cost is dominated by RDS; usage cost comes from Lambda, S3, CloudFront, Rekognition, and CloudWatch. At this scale, sizing and availability choices (single-AZ dev, Multi-AZ prod) matter more than request volume.
-
-Estimate with the AWS pricing calculator before committing to a budget, and set an AWS Budgets alarm. Production costs more than dev because of Multi-AZ RDS, higher traffic, and VPC interface endpoints.
-
-## Backup and recovery
-
-- RDS automated backups: 7 days (dev), 14 days (prod); PITR enabled.
-- Quarterly restore drill into a scratch account.
-- S3 versioning on both buckets; media deletions are soft (versioned) for 30 days.
-- `users`, `refresh_tokens`, and `one_time_tokens` live in RDS and are covered by PITR. There is no external identity provider to reconcile; the database is the source of truth.
+- Fixed cost is dominated by RDS; usage cost comes from Lambda, API Gateway, S3, CloudFront, Rekognition, and CloudWatch.
+- RDS automated backups default to 7 days; set `RDS_backup_retention_period` and `RDS_multi_az` per environment.
+- S3 versioning is enabled on both buckets; media noncurrent versions expire after 30 days.
+- `users`, `refresh_tokens`, `one_time_tokens`, listings, and image metadata live in RDS and are covered by automated backups/PITR.
