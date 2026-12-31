@@ -1,9 +1,10 @@
 # Testing
 
-Tests are split into two suites, each documented in the `tests/` directory:
+Tests are documented in the `tests/` directory:
 
 - [UNIT_TEST.md](../tests/UNIT_TEST.md): backend tests in `backend/test/`, run with Node's built-in test runner (`node --test`).
 - [INTEGRATION_TEST.md](../tests/INTEGRATION_TEST.md): API contract tests in `scripts/api-test.js`, run against the deployed API Gateway.
+- [LOAD_TEST.md](../tests/LOAD_TEST.md): k6 load test results for the deployed dev API.
 
 ## Backend tests
 

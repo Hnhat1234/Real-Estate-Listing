@@ -110,6 +110,7 @@ Test documentation:
 - [docs/TESTING.md](docs/TESTING.md): overview and CI behavior.
 - [tests/UNIT_TEST.md](tests/UNIT_TEST.md): backend test summary.
 - [tests/INTEGRATION_TEST.md](tests/INTEGRATION_TEST.md): API contract test suites and setup.
+- [tests/LOAD_TEST.md](tests/LOAD_TEST.md): integration load test results for the deployed API.
 
 ## Documentation
 
