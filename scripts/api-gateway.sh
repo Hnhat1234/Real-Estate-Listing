@@ -18,6 +18,12 @@ if [[ "$MODE" == "apply" ]]; then
 fi
 
 API_STAGE="${API_STAGE:-v1}"
+API_THROTTLE_BURST_LIMIT="${API_THROTTLE_BURST_LIMIT:-10}"
+API_THROTTLE_RATE_LIMIT="${API_THROTTLE_RATE_LIMIT:-1000}"
+route_settings="$(jq -nc \
+  --argjson burst "$API_THROTTLE_BURST_LIMIT" \
+  --argjson rate "$API_THROTTLE_RATE_LIMIT" \
+  '{ThrottlingBurstLimit: $burst, ThrottlingRateLimit: $rate}')"
 
 find_api_id() {
   local id
@@ -329,13 +335,15 @@ if [[ -n "$stage_exists" ]]; then
   aws apigatewayv2 update-stage \
     --api-id "$api_id" \
     --stage-name "$API_STAGE" \
-    --auto-deploy >/dev/null
+    --auto-deploy \
+    --default-route-settings "$route_settings" >/dev/null
   echo "Stage '${API_STAGE}' already exists."
 else
   aws apigatewayv2 create-stage \
     --api-id "$api_id" \
     --stage-name "$API_STAGE" \
-    --auto-deploy >/dev/null
+    --auto-deploy \
+    --default-route-settings "$route_settings" >/dev/null
   echo "Created stage '${API_STAGE}'."
 fi
 

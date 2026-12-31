@@ -870,8 +870,8 @@ resource "aws_apigatewayv2_stage" "v1" {
 
   default_route_settings {
     detailed_metrics_enabled = false
-    throttling_burst_limit   = 100
-    throttling_rate_limit    = 50
+    throttling_burst_limit   = 10
+    throttling_rate_limit    = 1000
   }
 
   tags = {

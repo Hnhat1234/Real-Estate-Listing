@@ -14,7 +14,7 @@ The AWS infrastructure is defined in Terraform ([`main.tf`](../main.tf), [`varia
 
 ### API Gateway routes
 
-HTTP API stage `v1` with `auto_deploy = true`, default throttling burst `100` and rate `50`, and CORS for the configured site origin (`SiteOrigin`, or the CloudFront domain when empty). Methods: `GET, POST, PATCH, DELETE, OPTIONS`; headers: `Authorization, Content-Type`.
+HTTP API stage `v1` with `auto_deploy = true`, default throttling burst `10` and rate `1000`, and CORS for the configured site origin (`SiteOrigin`, or the CloudFront domain when empty). Methods: `GET, POST, PATCH, DELETE, OPTIONS`; headers: `Authorization, Content-Type`.
 
 Public worker routes (outside the VPC):
 
