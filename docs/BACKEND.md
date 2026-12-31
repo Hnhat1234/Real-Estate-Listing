@@ -4,9 +4,9 @@ The backend supports a real estate listing portal. The course deliverable covers
 
 The current implementation uses Express and CommonJS, running locally or through a Lambda adapter. This document groups APIs by user role and retains feature IDs `FE_01`–`FE_23` for cross-reference.
 
-**Status markers** use ☑ for implemented code and ☐ for pending implementation.
+**Status markers** use ☑ for implemented code and ☐ for pending verification.
 
-**Implemented** means the repository contains the route and its backend logic. Successful deployment to Learner Lab requires separate runtime evidence. **Proposed** means implementation and updates to the contract in [API.md](API.md) are pending. UI flows in the feature descriptions describe intended usage. Listing management and search pages still need frontend implementation.
+**Implemented** means the repository contains the route and its backend logic; runtime verification in the deployed AWS environment is tracked separately. Backend tests are summarized in [tests/UNIT_TEST.md](../tests/UNIT_TEST.md). The frontend listing management, search, and dashboard flows are implemented; admin image moderation UI and listing image reordering UI are still pending.
 
 ## Roles and access rules
 
@@ -21,7 +21,7 @@ The database stores three role values, `user`, `agent`, and `admin`. Guest repre
 
 Protected APIs accept `Authorization: Bearer <accessToken>`. The refresh endpoint accepts a refresh token in the request body so that it can work after the access token expires. Protected requests check account status, email verification, and token version against the database. Accounts must verify their email before login, refresh, or protected APIs; unverified requests return `403 EMAIL_NOT_VERIFIED`. Changing the email through `PATCH /me` clears `email_verified_at`, increments `token_version`, revokes refresh tokens, and sends a new verification email; the user must verify the new address and log in again.
 
-Owner APIs authenticate the caller and check `owner_id`, including for Admin callers. Creating a listing and listing owned properties also require role `agent` or `admin`. Existing listing and image mutation routes check authentication and ownership. Role management must define how demotion affects access to existing listings.
+Owner APIs authenticate the caller and check `owner_id`, including for Admin callers. Creating a listing and listing owned properties also require role `agent` or `admin`. Existing listing and image mutation routes check authentication and ownership, so a demoted owner can still modify their existing listings while their account is active.
 
 Paths in the tables are relative to the API base URL. Express mounts routes at both `/` and `/v1`. The deployed base URL depends on the API Gateway stage. For a base URL ending in `/v1`, append `/listings` to request listings.
 
@@ -102,7 +102,7 @@ Notes:
 
 - Admin account, listing, and image administration and location suggestions are implemented. Curated location data still needs to be imported.
 - Auth routes contain handlers directly. Listing services separate listing management, search, and images; shared lookups and serializers avoid duplicate SQL projections and response mapping. Existing callers use `service.js` as the public entry point.
-- `lambda.js` is the private API Lambda entry (auth, listing/search/admin APIs, and database work), including the `email.prepare` and `email.complete` IAM operations. `public_lambda/handler.js` handles the image upload/object and processing routes, `POST /emails/send`, S3 events, and `email.send` jobs; it is the only function that interacts with S3, Rekognition, and Gmail SMTP. `migrate.js` is the migration Lambda entry.
+- `lambda.js` is the private API Lambda entry (auth, listing/search/admin APIs, and database work), including the `email.prepare` and `email.complete` IAM operations. `public_lambda/handler.js` handles the image upload/object and processing routes, `POST /emails/send`, S3 events, and Gmail delivery jobs; it is the only function that interacts with S3, Rekognition, and Gmail SMTP. `migrate.js` is the migration Lambda entry.
 - The database connection is a module-scoped `pg.Pool` (max 1) connecting directly to the private RDS PostgreSQL/PostGIS endpoint using env credentials; no RDS Proxy is used.
 
 ## Guest — Public APIs
@@ -245,7 +245,7 @@ Location suggestions use the existing `locations` table and return `{ data: [{ c
   - Invalid feed query parameters → `400 VALIDATION_FAILED`; server/database error → `500 INTERNAL_ERROR`.
   - The public feed includes only published, non-deleted listings. The current schema has no separate listing approval state.
   - Public viewing does not require a bearer token; an expired local session does not block the feed.
-  - Current implementation note: backend `GET /listings` supports the public feed (for example with `sort=newest`); landing-page UI rendering is still planned.
+  - Current implementation note: both `GET /listings` and the landing-page listing feed/search are implemented.
 
 ### FE_10 — Search listings
 
@@ -256,10 +256,10 @@ Location suggestions use the existing `locations` table and return `{ data: [{ c
 - **Role:** Guest, User, Agent, Admin
 - **Depend on:** FE_09 (public listing data), `listings` (PostGIS + full-text index), `listing_images`/`image_labels` for cover/labels
 - **Flow:**
-  1. Actor opens `/search` and provides filters in the URL: `q`, `lat`/`lng`/`radiusKm` or `bbox`, price range + `currency`, bedrooms, bathrooms, area range, property types, `sort`, `cursor`, `limit`.
+  1. Actor uses the listing search and filters on the home page: `q`, `lat`/`lng`/`radiusKm`, price range + `currency`, area range, property types, `sort`, `cursor`, `limit`.
   2. Client calls `GET /listings` with the validated query parameters.
   3. Server builds one parameterized SQL query combining full-text search, PostGIS radius/bbox, filters, sort, and keyset cursor pagination (limit up to 100).
-  4. Server returns published, non-deleted listing summaries with cover image, top labels, and `nextCursor`; the planned client renders results and map markers.
+  4. Server returns published, non-deleted listing summaries with cover image, top labels, and `nextCursor`; the home page renders results and cursor pagination, with nearby search using browser geolocation and Google Geocoding.
 - **Exception Flow:**
   - Invalid filter combinations (e.g. `lat`/`lng` without `radiusKm`, `bbox` with `radiusKm`, `sort=distance` without coordinates, price filter without currency) or invalid values → `400 VALIDATION_FAILED`.
   - An invalid cursor is rejected as a validation error.
@@ -547,13 +547,13 @@ The current lifecycle is `draft` → `published` → `archived`. Admin recovery 
   - Role `user` → `403 FORBIDDEN` on `/me/listings`.
   - Invalid cursor/limit → `400 VALIDATION_FAILED`.
   - Database failure → `500 INTERNAL_ERROR`.
-  - Current implementation note: backend `GET /me/listings` is implemented; the dashboard UI still shows account info and a listing-tools placeholder.
+  - Current implementation note: backend `GET /me/listings` and the seller/admin dashboard pages are implemented.
 
 ## Admin — Administration APIs
 
 Account, listing, and image administration APIs are implemented. The contracts are documented in [API.md](API.md#admin-account-management) and [listing management](API.md#admin-listing-management).
 
-| Proposed API | Purpose | Main input | Success response  Status |
+| API | Purpose | Main input | Success response | Status |
 | --- | --- | --- | --- | --- |
 | `GET /admin/users` | List, search, and filter accounts. | Query `q`, `role`, `status`, `cursor`, `limit` | `200` accounts and `nextCursor` | ☑ Implemented |
 | `GET /admin/users/{id}` | Inspect an account before changing access or status. | Account ID | `200` administrative profile | ☑ Implemented |
@@ -567,11 +567,11 @@ Account, listing, and image administration APIs are implemented. The contracts a
 | `POST /admin/images/{imageId}/reprocess` | Request another analysis of an available image. | `{ reason }` | `202` processing request accepted | ☑ Implemented |
 | `PATCH /admin/images/{imageId}/moderation` | Record a manual approval or rejection. | `{ decision, reason }`, decision in `approve`, `reject` | `200` updated image | ☑ Implemented |
 
-Rules to implement with these APIs
+Admin API rules
 
 - Every `/admin/*` API checks the current database role. Administrative profiles expose account management fields and exclude password hashes and tokens. Return `401` for invalid sessions, `403` for insufficient permissions, `404` for missing IDs, and `400` for invalid input.
-- Role changes and account disabling must be consistent with session revocation. The implementation prevents demoting or disabling the last active Admin through a serialized transactional check, returning `409 LAST_ACTIVE_ADMIN` on a conflict.
-- Bootstrap the first Admin through database administration tooling. Public registration always creates a `user`. Manual database updates currently support demo account promotion.
+- Role changes and account disabling revoke sessions consistently. The implementation prevents demoting or disabling the last active Admin through a serialized transactional check, returning `409 LAST_ACTIVE_ADMIN` on a conflict.
+- Bootstrap the first Admin through database administration tooling or the Migrate Lambda `init-admin` action. Public registration always creates a `user`.
 - Unarchive accepts an `archived` listing and returns it to `draft`. Soft-deleted listings return `404`. This uses the existing three states. The owner checks the listing and invokes publish to make it public again.
 - Rejected source objects are retained in the private media bucket for Admin review. Public details include only ready images. Owners can inspect processing status and rejection reasons, while rejected/pending images have no media URL. Admin detail issues a private GET URL valid for 300 seconds when the source exists.
 - Reprocessing records a generation UUID and pending state before asynchronous Lambda delivery. Retry after a delivery failure reuses that generation. Version checks and short row locks prevent duplicate or stale results from overwriting a manual decision. Concurrent workers may repeat AWS analysis before one result commits.
@@ -654,13 +654,13 @@ System entry points for event triggers and deployment
   2. The public Lambda checks pending work through the backend, reads object metadata, and calls Rekognition `DetectLabels` and `DetectModerationLabels`.
   3. If moderation confidence meets the block threshold, the backend marks the image `rejected`, records a reason and processing timestamp, and retains the private source.
   4. Otherwise, in one transaction it stores labels in `image_labels`, marks the image `ready`, and records the processing timestamp. Image dimensions remain nullable until dimension extraction is implemented.
-  5. Owner sees image status and label chips after the frontend polls `GET /listings/{id}` (or calls the complete endpoint after 60 seconds).
+  5. Owner sees image status and label chips after the image manager calls `POST /listings/{id}/images/{imageId}/complete`, or after polling `GET /listings/{id}` for S3-event processing.
 - **Exception Flow:**
   - S3/Rekognition analysis runs outside transactions. Before committing labels/status, the worker locks the listing and image and rechecks the pending state, generation, and absence of a manual decision. Admin review and new generations can complete during analysis; superseded results are skipped.
   - A missing source becomes `rejected`; transient S3 or Rekognition errors leave database state unchanged for retry. Database write failures roll back the result transaction.
   - Async retry and dead-letter handling depend on AWS configuration and still require deployment verification.
   - Rekognition failures are retried according to Lambda configuration. Rejection reasons are stored and exposed to the owner and Admin.
-  - Planned frontend behavior: polling stops after 60 seconds and falls back to `POST /listings/{id}/images/{imageId}/complete`.
+  - Frontend behavior: the image manager uploads directly and calls `POST /listings/{id}/images/{imageId}/complete` immediately after upload.
 
 ### Image moderation implementation and AWS setup
 
@@ -680,13 +680,12 @@ System entry points for event triggers and deployment
 
 The browser triggers email delivery through the public `POST /emails/send` route with `{ email, purpose }`, routed by API Gateway to `public_lambda` so the private backend never has to call the public worker. The public worker invokes the backend `email.prepare` IAM operation, which validates account/pending state, enforces the 3-per-hour non-failed limit, generates the verification or reset token, stores only its SHA-256 hash in `pending_registrations`/`one_time_tokens`, inserts the `email_jobs` row, and returns `{ job: { jobId, to, subject, text, html } }` server-to-server. The public worker sends through Gmail SMTP using `GMAIL_USER` and `GMAIL_APP_PASSWORD` and reports `{ operation: "email.complete", jobId, status, error }` back to the private Lambda to update job state. Email links target `{SITE_URL}/verify-email?token=...` and `{SITE_URL}/reset-password?token=...`. Raw tokens are never stored in `email_jobs` or returned to the browser.
 
-### Proposed implementation order
+### Next steps
 
-1. Apply the account audit migration and verify Admin account management and Agent promotion in Learner Lab.
-2. Complete image upload validation and the S3 → Lambda → Rekognition → RDS workflow on AWS, including image visibility checks.
-3. Verify listing/image administration, private source retention, and asynchronous reprocessing delivery in Learner Lab.
-4. Import curated location data, connect autocomplete to the frontend, and add email delivery subject to Learner Lab permissions.
-5. Test posting, images, radius search, price/area filters, and details in Learner Lab and save report evidence.
+1. Import curated location data and connect the location autocomplete UI.
+2. Verify the image upload, S3 → Lambda → Rekognition → RDS workflow, and image visibility in the deployed AWS environment.
+3. Verify Admin image moderation and asynchronous reprocessing delivery.
+4. Run load, restore-drill, and accessibility checks in Learner Lab and capture report evidence.
 
 ## Supporting backend behavior
 
@@ -721,7 +720,7 @@ The browser triggers email delivery through the public `POST /emails/send` route
 | `WEB_ORIGIN` | `http://localhost:3000` |
 | `NODE_ENV` | `development` |
 | `PORT` | `3001` (local server) |
-| `AWS_REGION` / `AWS_DEFAULT_REGION` | `us-east-1` (S3 and Rekognition clients) |
+| `REGION` | `us-east-1` (media/S3 client); public worker also reads `AWS_REGION`/`AWS_DEFAULT_REGION` for Rekognition |
 | `MEDIA_BUCKET` | Required private bucket for image upload, review, and processing |
 | `IMAGE_INGESTER_FUNCTION_NAME` | Optional legacy queue target for standalone local Express |
 | `MEDIA_PUBLIC_BASE_URL` | Optional public/CDN base URL for media; otherwise presigned GET URLs are generated |
@@ -734,6 +733,9 @@ The browser triggers email delivery through the public `POST /emails/send` route
 | `SITE_URL` | Public site origin for email links (defaults to `WEB_ORIGIN`) |
 | `GMAIL_USER` | Gmail SMTP sender account (public Lambda) |
 | `GMAIL_APP_PASSWORD` | Gmail SMTP app password (public Lambda) |
+| `DATABASE_FUNCTION_NAME` | Backend Lambda function name invoked by the public worker |
+| `AWS_LAMBDA_FUNCTION_NAME` | Public worker function name used for self-invocation |
+| `ADMIN_PASSWORD` | Initial Admin password used by the Migrate Lambda `init-admin` action |
 
 The database pool uses its configured `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, and `DB_PASSWORD`. `DB_SSL` controls TLS and enables it automatically for `*.rds.amazonaws.com` hosts. The browser uploads to the private media bucket with a presigned PUT URL generated by `public_lambda`. `public_lambda` is the only function that interacts with S3 and Rekognition, invokes the backend for authentication, authorization, and database work, sends email jobs through Gmail SMTP via `POST /emails/send`, and handles S3 `ObjectCreated` events under `listings/`.
 
